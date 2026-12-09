@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import { deviceListSchema, deviceSourceGroupsSchema, releaseDetailSchema } from '@ota/contracts';
 import type { OtaDatabase } from '@ota/db';
 import * as schema from '@ota/db/schema/index';
-import type { SourceMetadata } from '@ota/types';
+import type { AndroidSourceMetadata, SourceMetadata } from '@ota/types';
 import { eq } from 'drizzle-orm';
 import { strToU8, zipSync } from 'fflate';
 import { createAdmin } from '../src/services/auth.ts';
@@ -86,15 +86,17 @@ async function groups(query = '') {
   return deviceSourceGroupsSchema.parse(await response.json()).groups;
 }
 
-function archive(source: unknown = metadata) {
+const { nativeVersionCode: _, ...shared } = metadata as AndroidSourceMetadata;
+const iosMetadata: SourceMetadata = { ...shared, platform: 'ios', nativeBuildNumber: '7' };
+
+function archive(source: unknown = metadata, platform: 'android' | 'ios' = 'android') {
+  const bundle = `_expo/static/js/${platform}/index-source.hbc`;
   const files: Record<string, Uint8Array> = {
     'metadata.json': strToU8(
       JSON.stringify({
         version: 0,
         bundler: 'metro',
-        fileMetadata: {
-          android: { bundle: '_expo/static/js/android/index-source.hbc', assets: [] },
-        },
+        fileMetadata: { [platform]: { bundle, assets: [] } },
       }),
     ),
     'expoConfig.json': strToU8(
@@ -102,19 +104,20 @@ function archive(source: unknown = metadata) {
         version: '1.0.0',
         runtimeVersion: '1.0.0',
         android: { package: metadata.application, versionCode: 1 },
+        ios: { bundleIdentifier: metadata.application, buildNumber: '7' },
       }),
     ),
-    '_expo/static/js/android/index-source.hbc': strToU8('globalThis.sourceRelease = "fixture";'),
+    [bundle]: strToU8('globalThis.sourceRelease = "fixture";'),
   };
   if (source !== null) files['releaseMetadata.json'] = strToU8(JSON.stringify(source));
   return zipSync(files);
 }
 
-async function upload(source: unknown = metadata) {
+async function upload(source: unknown = metadata, platform: 'android' | 'ios' = 'android') {
   return app.request(`/api/admin/applications/${seeded.applicationId}/releases/import`, {
     method: 'POST',
     headers: { cookie, 'content-type': 'application/zip' },
-    body: archive(source),
+    body: archive(source, platform),
   });
 }
 
@@ -167,6 +170,25 @@ test('rejects malformed or mismatched source metadata and accepts legacy archive
     await (await app.request(`/api/admin/releases/${releaseId}`, { headers: { cookie } })).json(),
   );
   expect(detail.sourceRevision).toBeNull();
+});
+
+test('an iOS export keeps its build number descriptor and rejects a mismatched one', async () => {
+  const imported = await upload(iosMetadata, 'ios');
+  expect(imported.status).toBe(201);
+  const { releaseId } = (await imported.json()) as { releaseId: string };
+  const detail = releaseDetailSchema.parse(
+    await (await app.request(`/api/admin/releases/${releaseId}`, { headers: { cookie } })).json(),
+  );
+  expect(detail.sourceMetadata).toEqual(iosMetadata);
+  for (const [source, platform] of [
+    [{ ...iosMetadata, nativeBuildNumber: '8' }, 'ios'],
+    [{ ...iosMetadata, nativeVersionCode: 1 }, 'ios'],
+    [iosMetadata, 'android'],
+    [metadata, 'ios'],
+  ] as const) {
+    const response = await upload(source, platform);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+  }
 });
 
 test('groups two embedded installs with an OTA install, without changing adoption proof', async () => {

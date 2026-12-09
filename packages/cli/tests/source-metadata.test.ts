@@ -3,14 +3,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SourceMetadata } from '@ota/types';
+import type { AndroidSourceMetadata, IosSourceMetadata } from '@ota/types';
 import { unzipSync } from 'fflate';
 import { packUpdate } from '../src/pack.ts';
 import { publishUpdate } from '../src/publish.ts';
 
 let projectDir: string;
 let descriptor: string;
-const source: SourceMetadata = {
+const source: AndroidSourceMetadata = {
   schemaVersion: 1,
   sourceRevision: `1.0.0+${'a'.repeat(40)}`,
   gitCommit: 'a'.repeat(40),
@@ -34,6 +34,7 @@ const config = {
     version: source.appVersion,
     runtimeVersion: source.runtimeVersion,
     android: { package: source.application, versionCode: source.nativeVersionCode },
+    ios: { bundleIdentifier: source.application, buildNumber: '7' },
   },
 };
 
@@ -102,6 +103,18 @@ test('rejects descriptors for a different app, runtime, version or platform befo
   }
   writeFileSync(descriptor, JSON.stringify(source));
   await expect(packUpdate({ ...options(), platform: 'ios' })).rejects.toThrow('does not match');
+});
+
+test('an iOS descriptor matches only an iOS export with the same build number', async () => {
+  const { nativeVersionCode: _, ...shared } = source;
+  const ios: IosSourceMetadata = { ...shared, platform: 'ios', nativeBuildNumber: '7' };
+  writeFileSync(descriptor, JSON.stringify(ios));
+  const packed = await packUpdate({ ...options(), platform: 'ios' });
+  expect(packed.sourceMetadata).toEqual(ios);
+  writeFileSync(descriptor, JSON.stringify({ ...ios, nativeBuildNumber: '8' }));
+  await expect(packUpdate({ ...options(), platform: 'ios' })).rejects.toThrow('does not match');
+  writeFileSync(descriptor, JSON.stringify(ios));
+  await expect(packUpdate(options())).rejects.toThrow('does not match');
 });
 
 test('rejects a source revision exceeding the bound or containing whitespace', async () => {

@@ -50,7 +50,11 @@ export interface ExpoClientConfig {
     versionCode?: number;
     runtimeVersion?: string | { policy: string };
   };
-  ios?: { bundleIdentifier?: string; runtimeVersion?: string | { policy: string } };
+  ios?: {
+    bundleIdentifier?: string;
+    buildNumber?: string;
+    runtimeVersion?: string | { policy: string };
+  };
   updates?: Record<string, unknown>;
   extra?: Record<string, unknown>;
   [key: string]: unknown;

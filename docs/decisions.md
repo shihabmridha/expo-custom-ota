@@ -456,3 +456,15 @@ cover the page; a chart library would be more dependency than the screens justif
 `--viz-*` tokens in `index.css`: "how current is an install" is ordinal, so it is one validated
 blue ramp (stepped separately for dark mode), with a hatched gray for "not reported" and red
 reserved for rollback.
+
+## D21 — iOS source descriptors carry the build number as a string
+
+A source descriptor names one native binary. Android keeps `nativeVersionCode`
+(`android.versionCode`, an integer). iOS uses `nativeBuildNumber`: Expo's `ios.buildNumber`
+is `CFBundleVersion`, which Apple allows as up to three dot-separated integers, so a number
+field would either reject valid builds or lose `1.0` against `1`. The descriptor stays
+`schemaVersion: 1` because every stored Android descriptor is still valid under the union.
+Each platform is imported as its own release with the same `sourceRevision`; a
+multi-platform archive cannot carry a descriptor. The importer requires the application's
+stored identifier for the descriptor's platform, so an iOS descriptor needs the iOS bundle
+identifier set on the application.

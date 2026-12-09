@@ -1,4 +1,10 @@
-import { type ExpoClientConfig, type ExportMetadata, PLATFORMS, type Platform } from '@ota/types';
+import {
+  type ExpoClientConfig,
+  type ExportMetadata,
+  PLATFORMS,
+  type Platform,
+  type SourceMetadata,
+} from '@ota/types';
 import { z } from 'zod';
 
 /**
@@ -174,4 +180,39 @@ export function checkApplicationIdentity(
   }
 
   return null;
+}
+
+/**
+ * True when a source descriptor describes exactly this single-platform export:
+ * the application's stored identifier for that platform, its runtime, app
+ * version and native build number. A descriptor names one native binary, so a
+ * multi-platform export never matches.
+ */
+export function sourceMetadataMatchesExport(
+  metadata: SourceMetadata,
+  config: ExpoClientConfig,
+  platforms: Platform[],
+  expected: { androidPackage?: string | null; iosBundleIdentifier?: string | null },
+): boolean {
+  if (platforms.length !== 1 || platforms[0] !== metadata.platform) return false;
+  if (metadata.appVersion !== config.version) return false;
+  let runtimeVersion: string;
+  try {
+    runtimeVersion = resolveRuntimeVersion(config, metadata.platform);
+  } catch {
+    return false;
+  }
+  if (metadata.runtimeVersion !== runtimeVersion) return false;
+  if (metadata.platform === 'android') {
+    return (
+      !!expected.androidPackage &&
+      metadata.application === expected.androidPackage &&
+      metadata.nativeVersionCode === config.android?.versionCode
+    );
+  }
+  return (
+    !!expected.iosBundleIdentifier &&
+    metadata.application === expected.iosBundleIdentifier &&
+    metadata.nativeBuildNumber === config.ios?.buildNumber
+  );
 }

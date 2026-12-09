@@ -1,13 +1,11 @@
-export interface SourceMetadata {
+interface SourceMetadataBase {
   schemaVersion: 1;
   sourceRevision: string;
   gitCommit: string;
   application: string;
   environment: string;
-  platform: 'android';
   runtimeVersion: string;
   appVersion: string;
-  nativeVersionCode: number;
   toolchain: {
     bun: string;
     node: string;
@@ -17,3 +15,16 @@ export interface SourceMetadata {
   };
   publicConfigDigest: string;
 }
+
+export interface AndroidSourceMetadata extends SourceMetadataBase {
+  platform: 'android';
+  nativeVersionCode: number;
+}
+
+/** `nativeBuildNumber` is `CFBundleVersion`, which Apple allows to be dotted. */
+export interface IosSourceMetadata extends SourceMetadataBase {
+  platform: 'ios';
+  nativeBuildNumber: string;
+}
+
+export type SourceMetadata = AndroidSourceMetadata | IosSourceMetadata;

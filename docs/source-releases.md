@@ -6,12 +6,19 @@ and it does not assert byte-for-byte equality between independently built bundle
 
 ## Uploads and rollback
 
-CLI 0.1.3 accepts `--release-metadata <path>` with a fresh Android export. It
+CLI 0.1.3 accepts `--release-metadata <path>` with a fresh single-platform export
+(Android from 0.1.3, iOS from the next CLI release). It
 verifies a clean checkout at the descriptor's Git commit before export and again
 after archive assembly, before any upload. Generated output and local descriptors
 must be gitignored. Source edits or commit changes during export abort publication.
 The archive's optional `releaseMetadata.json` is validated against the application,
-export platform, runtime, app version and native version code before import.
+export platform, runtime, app version and native build before import. An Android
+descriptor carries `nativeVersionCode` (`android.versionCode`) and is checked against
+the application's Android package. An iOS descriptor carries `nativeBuildNumber`
+(`ios.buildNumber`, a string because `CFBundleVersion` may be dotted) and is checked
+against the application's iOS bundle identifier, which must be set. One descriptor
+names one native binary, so each platform is a separate release with the same
+`sourceRevision`.
 The version-1 descriptor shape lives in `packages/contracts/src/schemas/source-metadata.ts`.
 Source revisions contain 1–128 printable ASCII characters without spaces; invalid
 values and unexpected descriptor fields are rejected, never truncated.

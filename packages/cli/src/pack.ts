@@ -141,12 +141,19 @@ export async function packUpdate(options: PackOptions = {}): Promise<PackResult>
     verifySourceCheckout(projectDir, sourceMetadata);
     const { exp } = await loadExpoConfig(projectDir);
     const android = exp.android as { package?: string; versionCode?: number } | undefined;
+    const ios = exp.ios as { bundleIdentifier?: string; buildNumber?: string } | undefined;
+    const nativeMatches =
+      sourceMetadata.platform === 'android'
+        ? android?.package === sourceMetadata.application &&
+          android.versionCode === sourceMetadata.nativeVersionCode
+        : ios?.bundleIdentifier === sourceMetadata.application &&
+          ios.buildNumber === sourceMetadata.nativeBuildNumber;
+    const platformConfig = exp[sourceMetadata.platform] as { runtimeVersion?: unknown } | undefined;
     if (
       platform !== sourceMetadata.platform ||
-      android?.package !== sourceMetadata.application ||
+      !nativeMatches ||
       exp.version !== sourceMetadata.appVersion ||
-      android.versionCode !== sourceMetadata.nativeVersionCode ||
-      exp.runtimeVersion !== sourceMetadata.runtimeVersion
+      (platformConfig?.runtimeVersion ?? exp.runtimeVersion) !== sourceMetadata.runtimeVersion
     ) {
       throw new Error(
         'Release metadata does not match the export platform, application, runtime, or version.',

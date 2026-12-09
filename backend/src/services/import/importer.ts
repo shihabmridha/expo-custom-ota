@@ -13,6 +13,7 @@ import {
   referencedPaths,
   resolveRuntimeVersion,
   serializeManifest,
+  sourceMetadataMatchesExport,
 } from '@ota/protocol';
 import {
   type AssetStorage,
@@ -225,12 +226,10 @@ export async function importRelease(
         JSON.parse(new TextDecoder().decode(archive.read('releaseMetadata.json'))),
       );
       if (
-        platforms.length !== 1 ||
-        platforms[0] !== sourceMetadata.platform ||
-        sourceMetadata.application !== application.androidPackage ||
-        sourceMetadata.runtimeVersion !== resolveRuntimeVersion(expoConfig, 'android') ||
-        sourceMetadata.appVersion !== expoConfig.version ||
-        sourceMetadata.nativeVersionCode !== expoConfig.android?.versionCode
+        !sourceMetadataMatchesExport(sourceMetadata, expoConfig, platforms, {
+          androidPackage: application.androidPackage,
+          iosBundleIdentifier: application.iosBundleIdentifier,
+        })
       ) {
         await fail(
           'SOURCE_METADATA_MISMATCH',
