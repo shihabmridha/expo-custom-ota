@@ -7,7 +7,7 @@ and it does not assert byte-for-byte equality between independently built bundle
 ## Uploads and rollback
 
 CLI 0.1.3 accepts `--release-metadata <path>` with a fresh single-platform export
-(Android from 0.1.3, iOS from the next CLI release). It
+(Android from 0.1.3; iOS needs a CLI built after this change). It
 verifies a clean checkout at the descriptor's Git commit before export and again
 after archive assembly, before any upload. Generated output and local descriptors
 must be gitignored. Source edits or commit changes during export abort publication.
