@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { DeviceAdoption, DeviceList, DeviceRecipients } from '@ota/contracts';
-import { deviceMetricsSchema } from '@ota/contracts';
+import { deviceMetricsSchema, deviceSnapshotSchema } from '@ota/contracts';
 import type { OtaDatabase } from '@ota/db';
 import { deviceInstalls, deviceUpdateEvents } from '@ota/db';
 import { eq } from 'drizzle-orm';
@@ -444,4 +444,81 @@ test('recipient pages have stable ties and retain events after install pruning',
   const confirmed = await adminJson<DeviceRecipients>(`${path}?kind=confirmed&limit=1`, cookie);
   expect(confirmed).toMatchObject({ served: 3, confirmed: 1, total: 1 });
   expect(confirmed.items[0]?.clientId).toBe(DEVICE_A);
+});
+
+test('last decision is distinct from last served release and filterable by identity', async () => {
+  const cookie = await login();
+  await scenario();
+  const path = `/api/admin/applications/${seeded.applicationId}/devices`;
+  const current = await adminJson<DeviceList>(`${path}?lastCheckResult=already_current`, cookie);
+  expect(current.total).toBe(1);
+  expect(current.items[0]).toMatchObject({
+    clientId: DEVICE_A,
+    currentReleaseNumber: 1,
+    lastServedReleaseNumber: 1,
+    lastCheckResult: 'already_current',
+  });
+  await device(deviceHeaders(DEVICE_A, { 'expo-runtime-version': 'missing' }));
+  const missing = await adminJson<DeviceList>(`${path}?clientId=${DEVICE_A}`, cookie);
+  expect(missing.total).toBe(1);
+  expect(missing.items[0]).toMatchObject({
+    currentUpdateId: null,
+    currentUpdateSince: null,
+    lastServedReleaseNumber: 1,
+    lastCheckResult: 'no_deployment',
+  });
+  expect((await admin(`${path}?lastCheckResult=bad`, cookie)).status).toBe(422);
+});
+
+test('unconfirmed recipients exclude launches and preserve totals across pages', async () => {
+  const cookie = await login();
+  await scenario();
+  const path = `/api/admin/applications/${seeded.applicationId}/updates/${seeded.updateId}/devices?kind=unconfirmed`;
+  const page = await adminJson<DeviceRecipients>(path, cookie);
+  expect(page).toMatchObject({ total: 1, served: 2, confirmed: 1 });
+  expect(page.items[0]).toMatchObject({
+    clientId: DEVICE_B,
+    confirmedAt: null,
+    currentUpdateId: null,
+  });
+  expect((await adminJson<DeviceRecipients>(`${path}&offset=1`, cookie)).items).toEqual([]);
+});
+
+test('a retained confirmation cannot count toward a different identity’s launch rate', async () => {
+  const cookie = await login();
+  await scenario();
+  const root = `/api/admin/applications/${seeded.applicationId}`;
+  const history = async () =>
+    (await adminJson<DeviceAdoption>(`${root}/device-adoption`, cookie)).byUpdate[0];
+  expect(await history()).toMatchObject({ served: 2, matchedLaunches: 1 });
+  const send = (await db.select().from(deviceUpdateEvents)).find(
+    (e) => e.clientId === DEVICE_A && e.kind === 'served',
+  )!;
+  await db.delete(deviceUpdateEvents).where(eq(deviceUpdateEvents.id, send.id));
+  expect(await history()).toMatchObject({ served: 1, confirmed: 1, matchedLaunches: 0 });
+  const metrics = deviceMetricsSchema.parse(await adminJson(`${root}/device-metrics`, cookie));
+  expect(metrics.groups[0]).toMatchObject({
+    served: 1,
+    confirmed: 1,
+    matchedLaunches: 0,
+    releaseId: seeded.releaseId,
+  });
+});
+
+test('the overview includes uncovered installs and omits event history', async () => {
+  const cookie = await login();
+  await scenario();
+  await device(deviceHeaders(DEVICE_C, { 'expo-runtime-version': '2.0.0' }));
+  const path = `/api/admin/applications/${seeded.applicationId}/device-snapshot`;
+  const result = await adminJson<{ groups: unknown[] }>(path, cookie);
+  const snapshot = deviceSnapshotSchema.parse(result);
+  expect(snapshot.activeInstalls.last7d).toBe(3);
+  expect(snapshot.groups[0]).toMatchObject({
+    activeEligible: 2,
+    activeOnTarget: 1,
+    adoptionPercent: 50,
+  });
+  expect(snapshot.groups[1]).toMatchObject({ activeEligible: 1, deploymentState: 'none' });
+  expect(result.groups[0]).not.toHaveProperty('timeline');
+  expect((await app.fetch(new Request(`http://localhost${path}`))).status).toBe(401);
 });

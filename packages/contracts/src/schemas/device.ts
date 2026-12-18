@@ -1,3 +1,4 @@
+import { DEVICE_CHECK_RESULTS } from '@ota/types/domain';
 import { z } from 'zod';
 import { paginationQuerySchema, platformSchema } from './common.ts';
 import { sourceRevisionSchema } from './source-metadata.ts';
@@ -37,6 +38,8 @@ export const deviceInstallSchema = z.object({
   currentReleaseNumber: z.number().int().nullable(),
   embeddedUpdateId: z.string().nullable(),
   lastServedUpdateId: z.string().nullable(),
+  lastCheckResult: z.enum(DEVICE_CHECK_RESULTS).nullable(),
+  lastServedReleaseNumber: z.number().int().nullable(),
   lastServedAt: z.string().nullable(),
   requestCount: z.number().int(),
   firstSeenAt: z.string(),
@@ -44,6 +47,8 @@ export const deviceInstallSchema = z.object({
 });
 
 export const deviceListQuerySchema = paginationQuerySchema.extend({
+  clientId: z.string().max(160).optional(),
+  lastCheckResult: z.enum(DEVICE_CHECK_RESULTS).optional(),
   platform: platformSchema.optional(),
   channel: z.string().max(64).optional(),
   runtimeVersion: z.string().max(128).optional(),
@@ -80,6 +85,7 @@ export const deviceAdoptionSchema = z.object({
       runtimeVersion: z.string().nullable(),
       /** Installs whose `currentUpdateId` is this update right now. */
       running: z.number().int(),
+      matchedLaunches: z.number().int(),
       served: z.number().int(),
       confirmed: z.number().int(),
     }),
@@ -87,7 +93,7 @@ export const deviceAdoptionSchema = z.object({
 });
 
 export const deviceRecipientsQuerySchema = paginationQuerySchema.extend({
-  kind: z.enum(['served', 'confirmed', 'any']).default('any'),
+  kind: z.enum(['served', 'confirmed', 'unconfirmed', 'any']).default('any'),
 });
 
 /** "Who received update X." */
@@ -105,6 +111,7 @@ export const deviceRecipientsSchema = z.object({
       servedAt: z.string().nullable(),
       confirmedAt: z.string().nullable(),
       /** False once the install has moved on to something else. */
+      currentUpdateId: z.string().nullable(),
       stillRunning: z.boolean(),
       lastSeenAt: z.string().nullable(),
     }),
@@ -158,6 +165,8 @@ export const deviceMetricsSchema = z.object({
       deploymentState: z.enum(['update', 'rollback', 'none']),
       updateId: z.string().nullable(),
       releaseNumber: z.number().int().nullable(),
+      matchedLaunches: z.number().int(),
+      releaseId: z.string().nullable(),
       /** When the current deployment last changed — "live since". */
       deployedAt: z.string().nullable(),
       activeEligible: z.number().int(),
@@ -188,6 +197,18 @@ export const deviceMetricsSchema = z.object({
   ),
 });
 export type DeviceMetrics = z.infer<typeof deviceMetricsSchema>;
+
+export const deviceSnapshotSchema = deviceMetricsSchema.extend({
+  groups: z.array(
+    deviceMetricsSchema.shape.groups.element.omit({
+      served: true,
+      confirmed: true,
+      matchedLaunches: true,
+      timeline: true,
+    }),
+  ),
+});
+export type DeviceSnapshot = z.infer<typeof deviceSnapshotSchema>;
 
 export const deviceSourceGroupsSchema = z.object({
   groups: z.array(

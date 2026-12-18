@@ -80,6 +80,7 @@ Two things matter before your first publish, both covered in
 | [deployment.md](docs/deployment.md) | Running it in production: Docker, env vars, backups |
 | [client-setup.md](docs/client-setup.md) | Pointing an Expo app at your server, and code signing |
 | [publishing.md](docs/publishing.md) | Upload, publish, promote, roll back |
+| [delivery.md](docs/delivery.md) | Read rollout numbers, investigate an install, and verify delivery |
 | [cli README](packages/cli/README.md) | Installing and using the `expo-custom-ota` CLI |
 | [troubleshooting.md](docs/troubleshooting.md) | Keyed by the errors the client actually prints |
 

@@ -12,7 +12,11 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from '
 const number = new Intl.NumberFormat();
 export const formatCount = (n: number) => number.format(n);
 export const formatPercent = (fraction: number) =>
-  `${Number((fraction * 100).toFixed(fraction < 0.1 ? 1 : 0))}%`;
+  fraction > 0 && fraction < 0.001
+    ? '<0.1%'
+    : fraction >= 0.995 && fraction < 1
+      ? '>99%'
+      : `${Number((fraction * 100).toFixed(fraction < 0.1 ? 1 : 0))}%`;
 
 /** "Oct 7" for a `YYYY-MM-DD` UTC day. */
 export function formatDay(day: string): string {
@@ -101,18 +105,12 @@ export interface RolloutPoint {
 
 const MARGIN = { top: 16, right: 16, bottom: 26, left: 44 };
 
-/**
- * Cumulative "sent" and "launched" installs per day, against the cohort's active
- * install count. The gap between the two lines is the delivery problem worth
- * investigating; the gap to the reference line is who has not checked in yet.
- */
+/** First retained events by UTC day, across all channels for this update. */
 export function RolloutChart({
   points,
-  reference,
   height = 220,
 }: {
   points: RolloutPoint[];
-  reference: { value: number; label: string } | null;
   height?: number;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -120,7 +118,7 @@ export function RolloutChart({
 
   const plotWidth = Math.max(0, width - MARGIN.left - MARGIN.right);
   const plotHeight = height - MARGIN.top - MARGIN.bottom;
-  const peak = Math.max(reference?.value ?? 0, ...points.map((p) => Math.max(p.sent, p.launched)));
+  const peak = Math.max(0, ...points.map((p) => Math.max(p.sent, p.launched)));
   const ticks = niceTicks(peak);
   const yMax = ticks[ticks.length - 1] ?? 1;
 
@@ -193,27 +191,6 @@ export function RolloutChart({
                 </text>
               </g>
             ))}
-
-            {reference && reference.value > 0 && (
-              <g>
-                <line
-                  x1={MARGIN.left}
-                  x2={width - MARGIN.right}
-                  y1={y(reference.value)}
-                  y2={y(reference.value)}
-                  stroke="currentColor"
-                  className="text-neutral-400 dark:text-neutral-500"
-                />
-                <text
-                  x={width - MARGIN.right}
-                  y={y(reference.value) - 6}
-                  textAnchor="end"
-                  className="fill-neutral-600 text-[11px] dark:fill-neutral-400"
-                >
-                  {reference.label}
-                </text>
-              </g>
-            )}
 
             {area && <path d={area} fill="var(--viz-wash)" />}
             {points.length > 1 && (

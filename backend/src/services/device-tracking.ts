@@ -2,7 +2,7 @@ import { sourceRevisionSchema } from '@ota/contracts';
 import type { OtaDatabase } from '@ota/db';
 import { deviceInstalls, deviceUpdateEvents } from '@ota/db';
 import { type ExpoUpdateRequest, P_INSTALL_ID, sanitizeIdentifier } from '@ota/protocol';
-import type { DeviceClientIdSource } from '@ota/types';
+import type { DeviceCheckResult, DeviceClientIdSource } from '@ota/types';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Logger } from '../lib/logger.ts';
 import type { TrackingDiagnostics } from '../lib/tracking-diagnostics.ts';
@@ -88,6 +88,7 @@ export interface DeviceTrackingInput {
   request: ExpoUpdateRequest;
   /** Resolved channel, including the application-default fallback. */
   channelName: string;
+  lastCheckResult: DeviceCheckResult;
   /** Set ONLY when a manifest was actually handed out. */
   servedUpdateId: string | null;
 }
@@ -142,6 +143,7 @@ export async function recordDeviceUpdate(
         sourceRevision,
         currentUpdateSince: request.currentUpdateId ? now : null,
         embeddedUpdateId: request.embeddedUpdateId,
+        lastCheckResult: input.lastCheckResult,
         lastServedUpdateId: input.servedUpdateId,
         lastServedAt: input.servedUpdateId ? now : null,
         confirmedUpdateId: null,
@@ -163,6 +165,7 @@ export async function recordDeviceUpdate(
           // that *stops* reporting an update id counts as a change rather than
           // silently keeping a stale timestamp.
           currentUpdateSince: sql`CASE
+              WHEN excluded.current_update_id IS NULL THEN NULL
               WHEN excluded.current_update_id IS NOT ${deviceInstalls.currentUpdateId}
               THEN excluded.last_seen_at
               ELSE ${deviceInstalls.currentUpdateSince} END`,
@@ -173,6 +176,7 @@ export async function recordDeviceUpdate(
           osVersion: sql`coalesce(excluded.os_version, ${deviceInstalls.osVersion})`,
           deviceBrand: sql`coalesce(excluded.device_brand, ${deviceInstalls.deviceBrand})`,
           deviceModel: sql`coalesce(excluded.device_model, ${deviceInstalls.deviceModel})`,
+          lastCheckResult: sql`excluded.last_check_result`,
           lastServedUpdateId: sql`coalesce(excluded.last_served_update_id, ${deviceInstalls.lastServedUpdateId})`,
           lastServedAt: sql`coalesce(excluded.last_served_at, ${deviceInstalls.lastServedAt})`,
           lastSeenAt: sql`excluded.last_seen_at`,
