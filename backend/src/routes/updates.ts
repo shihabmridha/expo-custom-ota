@@ -9,6 +9,7 @@ import {
   parseExpoUpdateRequest,
   rollBackToEmbeddedDirective,
 } from '@ota/protocol';
+import type { DeviceCheckResult } from '@ota/types';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { AppEnv } from '../app-env.ts';
@@ -98,7 +99,7 @@ updatesRoutes.all('/:updateKey', async (c) => {
   // Awaited rather than fire-and-forget: `bun:sqlite` is synchronous
   // underneath, so voiding the promise buys no real latency, and awaiting is
   // what keeps the integration tests deterministic.
-  const trackDevice = (servedUpdateId: string | null) =>
+  const trackDevice = (lastCheckResult: DeviceCheckResult, servedUpdateId: string | null = null) =>
     recordDeviceUpdate(
       db,
       logger,
@@ -107,6 +108,7 @@ updatesRoutes.all('/:updateKey', async (c) => {
         applicationId: application.id,
         request,
         channelName,
+        lastCheckResult,
         servedUpdateId,
       },
       new Date(),
@@ -131,6 +133,7 @@ updatesRoutes.all('/:updateKey', async (c) => {
   const signer = request.expectSignature ? await signing.getSigner(application.id) : null;
 
   if (request.expectSignature && !signer) {
+    await trackDevice('signing_unavailable');
     logger.error('signing_failure', {
       ...requestLog,
       reason: 'client requested a signature but the application has no active signing key',
@@ -182,7 +185,7 @@ updatesRoutes.all('/:updateKey', async (c) => {
         new Date(),
         c.var.trackingDiagnostics,
       );
-      await trackDevice(decision.updateId);
+      await trackDevice('update_served', decision.updateId);
 
       return toResponse(
         buildUpdateResponse({
@@ -195,6 +198,7 @@ updatesRoutes.all('/:updateKey', async (c) => {
 
     case 'rollBackToEmbedded': {
       if (!canSendDirective) {
+        await trackDevice('directive_unsupported');
         return toResponse(
           buildErrorResponse(
             new ProtocolError(
@@ -216,7 +220,7 @@ updatesRoutes.all('/:updateKey', async (c) => {
         new Date(),
         c.var.trackingDiagnostics,
       );
-      await trackDevice(null);
+      await trackDevice('roll_back_to_embedded');
 
       return toResponse(
         await buildDirectiveResponse(rollBackToEmbeddedDirective(decision.commitTime), signer),
@@ -233,7 +237,7 @@ updatesRoutes.all('/:updateKey', async (c) => {
         new Date(),
         c.var.trackingDiagnostics,
       );
-      await trackDevice(null);
+      await trackDevice(canSendDirective ? decision.reason : 'directive_unsupported');
 
       if (!canSendDirective) {
         return toResponse(

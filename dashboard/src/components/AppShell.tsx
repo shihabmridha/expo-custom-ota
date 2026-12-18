@@ -42,10 +42,14 @@ export function AppShell() {
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
           <Link to="/applications" className="font-semibold tracking-tight">
             expo-custom-ota
-            <span className="ml-2 text-sm font-normal text-neutral-500">OTA Updates</span>
+            <span className="ml-2 hidden sm:inline text-sm font-normal text-neutral-500">
+              OTA Updates
+            </span>
           </Link>
           <div className="flex items-center gap-3 text-sm">
-            <span className="text-neutral-500">{session.data.admin.email}</span>
+            <span className="max-w-28 truncate sm:max-w-64 text-neutral-500">
+              {session.data.admin.email}
+            </span>
             <Button onClick={() => logout.mutate()} disabled={logout.isPending}>
               Sign out
             </Button>

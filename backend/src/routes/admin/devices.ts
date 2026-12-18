@@ -3,7 +3,11 @@ import * as schema from '@ota/db/schema/index';
 import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type { AppEnv } from '../../app-env.ts';
-import { getDeviceMetrics } from '../../services/device-metrics.ts';
+import {
+  getDeviceMetrics,
+  getDeviceSnapshot,
+  matchedLaunches,
+} from '../../services/device-metrics.ts';
 import {
   getDeviceSourceGroups,
   installLaunchKind,
@@ -22,6 +26,18 @@ import { handle } from './validate.ts';
  * below are complete.
  */
 export const deviceRoutes = new Hono<AppEnv>();
+
+deviceRoutes.get('/applications/:id/device-snapshot', async (c) =>
+  c.json(
+    await getDeviceSnapshot(
+      c.var.db,
+      c.req.param('id'),
+      { activeWithinDays: 7 },
+      c.var.env.DEVICE_TRACKING_ENABLED,
+      c.var.env.DEVICE_TRACKING_RETENTION_DAYS,
+    ),
+  ),
+);
 
 deviceRoutes.get(
   '/applications/:id/device-source-groups',
@@ -120,6 +136,7 @@ deviceRoutes.get('/applications/:id/device-adoption', async (c) => {
   const funnel = await db
     .select({
       updateId: schema.deviceUpdateEvents.updateId,
+      matchedLaunches,
       kind: schema.deviceUpdateEvents.kind,
       n: sql<number>`count(*)`,
     })
@@ -132,6 +149,7 @@ deviceRoutes.get('/applications/:id/device-adoption', async (c) => {
   const byUpdate = new Map<
     string,
     {
+      matchedLaunches: number;
       running: number;
       served: number;
       confirmed: number;
@@ -143,6 +161,7 @@ deviceRoutes.get('/applications/:id/device-adoption', async (c) => {
     const existing = byUpdate.get(updateId);
     if (existing) return existing;
     const created = {
+      matchedLaunches: 0,
       running: 0,
       served: 0,
       confirmed: 0,
@@ -165,7 +184,10 @@ deviceRoutes.get('/applications/:id/device-adoption', async (c) => {
   }
   for (const row of funnel) {
     if (row.kind === 'served') bucket(row.updateId).served = Number(row.n);
-    else bucket(row.updateId).confirmed = Number(row.n);
+    else {
+      bucket(row.updateId).confirmed = Number(row.n);
+      bucket(row.updateId).matchedLaunches = Number(row.matchedLaunches);
+    }
   }
 
   return c.json({
@@ -203,6 +225,9 @@ deviceRoutes.get(
     const db = c.var.db;
 
     const filters = [eq(schema.deviceInstalls.applicationId, applicationId)];
+    if (query.clientId) filters.push(eq(schema.deviceInstalls.clientId, query.clientId));
+    if (query.lastCheckResult)
+      filters.push(eq(schema.deviceInstalls.lastCheckResult, query.lastCheckResult));
     if (query.platform) filters.push(eq(schema.deviceInstalls.platform, query.platform));
     if (query.channel) filters.push(eq(schema.deviceInstalls.channelName, query.channel));
     if (query.runtimeVersion) {
@@ -233,12 +258,16 @@ deviceRoutes.get(
       .select()
       .from(schema.deviceInstalls)
       .where(where)
-      .orderBy(desc(schema.deviceInstalls.lastSeenAt))
+      .orderBy(desc(schema.deviceInstalls.lastSeenAt), desc(sql`rowid`))
       .limit(query.limit)
       .offset(query.offset);
 
     const pageUpdateIds = [
-      ...new Set(rows.flatMap((r) => (r.currentUpdateId ? [r.currentUpdateId] : []))),
+      ...new Set(
+        rows
+          .flatMap((r) => [r.currentUpdateId, r.lastServedUpdateId])
+          .filter((id): id is string => !!id),
+      ),
     ];
     const variants =
       pageUpdateIds.length === 0
@@ -268,6 +297,10 @@ deviceRoutes.get(
           : null,
         embeddedUpdateId: r.embeddedUpdateId,
         lastServedUpdateId: r.lastServedUpdateId,
+        lastCheckResult: r.lastCheckResult,
+        lastServedReleaseNumber: r.lastServedUpdateId
+          ? (variants.get(r.lastServedUpdateId)?.releaseNumber ?? null)
+          : null,
         lastServedAt: r.lastServedAt?.toISOString() ?? null,
         requestCount: r.requestCount,
         firstSeenAt: r.firstSeenAt.toISOString(),
@@ -321,14 +354,18 @@ deviceRoutes.get(
         ? isNotNull(pivoted.servedAt)
         : query.kind === 'confirmed'
           ? isNotNull(pivoted.confirmedAt)
-          : undefined;
+          : query.kind === 'unconfirmed'
+            ? sql`${pivoted.servedAt} IS NOT NULL AND ${pivoted.confirmedAt} IS NULL`
+            : undefined;
     const [counts] = await db
       .select({
+        total: sql<number>`count(*)`,
+        unconfirmed: sql<number>`count(*) filter (where ${pivoted.servedAt} is not null and ${pivoted.confirmedAt} is null)`,
         served: sql<number>`count(${pivoted.servedAt})`,
         confirmed: sql<number>`count(${pivoted.confirmedAt})`,
       })
       .from(pivoted);
-    const [total] = await db.select({ n: sql<number>`count(*)` }).from(pivoted).where(kindFilter);
+
     const page = await db
       .select()
       .from(pivoted)
@@ -384,11 +421,12 @@ deviceRoutes.get(
           platform: row.platform,
           servedAt: row.servedAt === null ? null : new Date(row.servedAt).toISOString(),
           confirmedAt: row.confirmedAt === null ? null : new Date(row.confirmedAt).toISOString(),
+          currentUpdateId: install?.currentUpdateId ?? null,
           stillRunning: install?.currentUpdateId === updateId,
           lastSeenAt: install?.lastSeenAt.toISOString() ?? null,
         };
       }),
-      total: Number(total?.n ?? 0),
+      total: Number(counts?.[query.kind === 'any' ? 'total' : query.kind] ?? 0),
       limit: query.limit,
       offset: query.offset,
     });

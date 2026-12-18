@@ -68,3 +68,17 @@ export interface DeploymentTarget {
   platform: Platform;
   runtimeVersion: string;
 }
+
+/** Last tracked response or reason for offering no update. */
+export const DEVICE_CHECK_RESULTS = [
+  'update_served',
+  'roll_back_to_embedded',
+  'no_channel',
+  'no_deployment',
+  'already_current',
+  'already_embedded',
+  'rollback_unavailable',
+  'signing_unavailable',
+  'directive_unsupported',
+] as const;
+export type DeviceCheckResult = (typeof DEVICE_CHECK_RESULTS)[number];

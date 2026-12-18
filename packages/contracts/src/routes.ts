@@ -22,6 +22,7 @@ import {
   deviceMetricsSchema,
   deviceRecipientsQuerySchema,
   deviceRecipientsSchema,
+  deviceSnapshotSchema,
   deviceSourceGroupsSchema,
 } from './schemas/device.ts';
 import {
@@ -260,6 +261,13 @@ export const contracts = {
   },
 
   devices: {
+    snapshot: route({
+      method: 'GET',
+      path: '/api/admin/applications/:id/device-snapshot',
+      response: deviceSnapshotSchema,
+      auth: 'admin',
+      summary: 'Last seven days of adoption by deployment target',
+    }),
     sourceGroups: route({
       method: 'GET',
       path: '/api/admin/applications/:id/device-source-groups',
