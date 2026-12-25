@@ -26,13 +26,15 @@ A later check that offers nothing preserves the last manifest. User ID and hardw
 
 ## Check a release
 
-Open **Releases**, select a release, then choose **View recipients** for a platform. Use **No launch report** to find retained sends without a confirmation. The same history appears in **Devices → Every update**.
+Open **Releases**, select a release, then choose **View recipients** for a platform. Use **No launch report** to find retained sends without a matching confirmation. The same history appears in **Devices → Every update**.
 
 - **Sent** records the server preparing a manifest response. The content-addressed asset requests do not identify a complete client download.
 - **Launched** requires the same identity to report that update ID after a recorded send. The report may arrive well after launch. A missing report alone cannot diagnose a failed download, a crash or an uninstall.
 - The last report can differ from the launch history. An install can launch several releases over its lifetime.
-- Events are deduplicated by application, identity, update ID and kind. A promoted variant retains its ID. Its history covers all channels and includes user-only identities. Never sum those events across targets.
-- Pruning can remove a send before its confirmation. Launch rate divides chronologically matched confirmations by retained sends. The chart plots each retained event kind independently. Daily checks count requests across channels and runtimes, including repeats, in UTC.
+- Events are deduplicated by application, identity, update ID and kind. While an earlier confirmation is retained, another launch of the same update does not create a second confirmation. Check **Last report** for the latest observed ID.
+- A promoted variant retains its ID. Its history covers all channels and includes user-only identities. Never sum those events across targets.
+- Pruning can remove a send before its confirmation. If the server sends the update again, a report marked **Before this send** cannot confirm the new send. **Matched launches** and **No launch report** split retained sends using the same rule as the launch rate. **All** and the chart also include historical reports without a matching send.
+- Daily checks count requests across channels and runtimes, including repeats, in UTC.
 
 ## Deployment and data collection
 

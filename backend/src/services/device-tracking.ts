@@ -160,6 +160,10 @@ export async function recordDeviceUpdate(
           channelName: sql`excluded.channel_name`,
           runtimeVersion: sql`excluded.runtime_version`,
           currentUpdateId: sql`excluded.current_update_id`,
+          // A check without an ID can trigger a first send of the previously
+          // reported update. Its next report needs to pass the gate again.
+          confirmedUpdateId: sql`CASE WHEN excluded.current_update_id IS NULL THEN NULL
+            ELSE ${deviceInstalls.confirmedUpdateId} END`,
           sourceRevision: sql`excluded.source_revision`,
           // `IS NOT` is SQLite's null-safe "is distinct from", so an install
           // that *stops* reporting an update id counts as a change rather than
@@ -181,8 +185,7 @@ export async function recordDeviceUpdate(
           lastServedAt: sql`coalesce(excluded.last_served_at, ${deviceInstalls.lastServedAt})`,
           lastSeenAt: sql`excluded.last_seen_at`,
           requestCount: sql`${deviceInstalls.requestCount} + 1`,
-          // `firstSeenAt` and `confirmedUpdateId` are absent on purpose: not
-          // listing them here is exactly what preserves them.
+          // Omitting firstSeenAt preserves the original observation.
         },
       })
       .returning({

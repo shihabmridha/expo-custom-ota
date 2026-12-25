@@ -50,8 +50,10 @@ export const deviceListQuerySchema = paginationQuerySchema.extend({
   clientId: z.string().max(160).optional(),
   lastCheckResult: z.enum(DEVICE_CHECK_RESULTS).optional(),
   platform: platformSchema.optional(),
-  channel: z.string().max(64).optional(),
-  runtimeVersion: z.string().max(128).optional(),
+  // Inspect also opens unmatched client reports, which can exceed the limits
+  // for creating a channel or publishing a runtime.
+  channel: z.string().optional(),
+  runtimeVersion: z.string().optional(),
   updateId: z.string().max(64).optional(),
   userId: z.string().max(128).optional(),
   /** Exact matches, like every other filter here. */
@@ -93,7 +95,9 @@ export const deviceAdoptionSchema = z.object({
 });
 
 export const deviceRecipientsQuerySchema = paginationQuerySchema.extend({
-  kind: z.enum(['served', 'confirmed', 'unconfirmed', 'any']).default('any'),
+  // "confirmed" includes all historical reports. "matched" and "unconfirmed"
+  // partition retained sends by whether a report followed that send.
+  kind: z.enum(['served', 'confirmed', 'matched', 'unconfirmed', 'any']).default('any'),
 });
 
 /** "Who received update X." */
@@ -101,6 +105,7 @@ export const deviceRecipientsSchema = z.object({
   updateId: z.string(),
   served: z.number().int(),
   confirmed: z.number().int(),
+  matchedLaunches: z.number().int(),
   items: z.array(
     z.object({
       clientId: z.string(),
@@ -110,8 +115,8 @@ export const deviceRecipientsSchema = z.object({
       platform: platformSchema,
       servedAt: z.string().nullable(),
       confirmedAt: z.string().nullable(),
-      /** False once the install has moved on to something else. */
       currentUpdateId: z.string().nullable(),
+      /** False once the install has moved on or stopped reporting an ID. */
       stillRunning: z.boolean(),
       lastSeenAt: z.string().nullable(),
     }),

@@ -349,27 +349,30 @@ deviceRoutes.get(
       .groupBy(schema.deviceUpdateEvents.clientId)
       .as('recipients');
 
-    const kindFilter =
-      query.kind === 'served'
-        ? isNotNull(pivoted.servedAt)
-        : query.kind === 'confirmed'
-          ? isNotNull(pivoted.confirmedAt)
-          : query.kind === 'unconfirmed'
-            ? sql`${pivoted.servedAt} IS NOT NULL AND ${pivoted.confirmedAt} IS NULL`
-            : undefined;
+    // A confirmation can outlive the original send and predate a new one.
+    // Use the same chronological rule as the launch rate, including ties.
+    const { servedAt, confirmedAt } = pivoted;
+    const filters = {
+      any: undefined,
+      served: isNotNull(servedAt),
+      confirmed: isNotNull(confirmedAt),
+      matched: sql`${confirmedAt} >= ${servedAt}`,
+      unconfirmed: sql`${servedAt} IS NOT NULL AND (${confirmedAt} IS NULL OR ${confirmedAt} < ${servedAt})`,
+    };
     const [counts] = await db
       .select({
-        total: sql<number>`count(*)`,
-        unconfirmed: sql<number>`count(*) filter (where ${pivoted.servedAt} is not null and ${pivoted.confirmedAt} is null)`,
-        served: sql<number>`count(${pivoted.servedAt})`,
-        confirmed: sql<number>`count(${pivoted.confirmedAt})`,
+        any: sql<number>`count(*)`,
+        matched: sql<number>`count(*) filter (where ${filters.matched})`,
+        unconfirmed: sql<number>`count(*) filter (where ${filters.unconfirmed})`,
+        served: sql<number>`count(${servedAt})`,
+        confirmed: sql<number>`count(${confirmedAt})`,
       })
       .from(pivoted);
 
     const page = await db
       .select()
       .from(pivoted)
-      .where(kindFilter)
+      .where(filters[query.kind])
       .orderBy(
         desc(sql`coalesce(${pivoted.servedAt}, ${pivoted.confirmedAt}, 0)`),
         asc(pivoted.clientId),
@@ -409,6 +412,7 @@ deviceRoutes.get(
       updateId,
       served: Number(counts?.served ?? 0),
       confirmed: Number(counts?.confirmed ?? 0),
+      matchedLaunches: Number(counts?.matched ?? 0),
       items: page.map((row) => {
         const install = byClient.get(row.clientId);
         return {
@@ -426,7 +430,7 @@ deviceRoutes.get(
           lastSeenAt: install?.lastSeenAt.toISOString() ?? null,
         };
       }),
-      total: Number(counts?.[query.kind === 'any' ? 'total' : query.kind] ?? 0),
+      total: Number(counts?.[query.kind] ?? 0),
       limit: query.limit,
       offset: query.offset,
     });

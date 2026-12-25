@@ -353,3 +353,13 @@ describe('device facts', () => {
     expect(row?.clientIdSource).toBe('user');
   });
 });
+
+test('a missing current ID reopens confirmation for a later first send', async () => {
+  const report = clientHeaders({ 'expo-current-update-id': seeded.updateId });
+  // The first check already runs the target, so there is no send to confirm.
+  await get(report);
+  expect(await events()).toHaveLength(0);
+  await get(clientHeaders());
+  await get(report);
+  expect((await events()).map((e) => e.kind).sort()).toEqual(['confirmed', 'served']);
+});

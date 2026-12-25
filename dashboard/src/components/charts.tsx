@@ -286,25 +286,27 @@ export function RolloutChart({
           </Tooltip>
         )}
       </div>
-      <table className="sr-only">
-        <caption>Cumulative installs per day</caption>
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Sent</th>
-            <th>Launched</th>
-          </tr>
-        </thead>
-        <tbody>
-          {points.map((p) => (
-            <tr key={p.day}>
-              <td>{p.day}</td>
-              <td>{p.sent}</td>
-              <td>{p.launched}</td>
+      <div className="sr-only">
+        <table>
+          <caption>Cumulative installs per day</caption>
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>Sent</th>
+              <th>Launched</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {points.map((p) => (
+              <tr key={p.day}>
+                <td>{p.day}</td>
+                <td>{p.sent}</td>
+                <td>{p.launched}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }
@@ -544,27 +546,29 @@ export function DailyColumns({
           </Tooltip>
         )}
       </div>
-      <table className="sr-only">
-        <caption>Update checks per day</caption>
-        <thead>
-          <tr>
-            <th>Day</th>
-            {series.map((s) => (
-              <th key={s.key}>{s.label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((d) => (
-            <tr key={d.day}>
-              <td>{d.day}</td>
+      <div className="sr-only">
+        <table>
+          <caption>Update checks per day</caption>
+          <thead>
+            <tr>
+              <th>Day</th>
               {series.map((s) => (
-                <td key={s.key}>{d.values[s.key] ?? 0}</td>
+                <th key={s.key}>{s.label}</th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.day}>
+                <td>{d.day}</td>
+                {series.map((s) => (
+                  <td key={s.key}>{d.values[s.key] ?? 0}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }

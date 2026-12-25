@@ -375,7 +375,7 @@ function UpdateHistory({
                 <th className="px-4 py-2.5 font-medium">Runtime</th>
                 <th className="px-4 py-2.5 text-right font-medium">Last reported</th>
                 <th className="px-4 py-2.5 text-right font-medium">Sent</th>
-                <th className="px-4 py-2.5 text-right font-medium">Launched</th>
+                <th className="px-4 py-2.5 text-right font-medium">Matched launches</th>
                 <th className="w-40 px-4 py-2.5 font-medium">Launch rate</th>
               </tr>
             </thead>
@@ -443,7 +443,7 @@ function HistoryRow({
       <td className="px-4 py-2.5 font-mono text-xs">{row.runtimeVersion ?? '—'}</td>
       <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.running)}</td>
       <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.served)}</td>
-      <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.confirmed)}</td>
+      <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.matchedLaunches)}</td>
       <td className="px-4 py-2.5">
         {rate === null ? (
           <span className="text-neutral-400">—</span>
@@ -466,7 +466,7 @@ export function Recipients({
   updateId: string;
 }) {
   const [offset, setOffset] = useState(0);
-  const [kind, setKind] = useState<'any' | 'confirmed' | 'unconfirmed'>('any');
+  const [kind, setKind] = useState<'any' | 'matched' | 'unconfirmed'>('any');
   const recipients = useQuery({
     queryKey: [...qk.deviceRecipients(applicationId, updateId, offset), kind],
     queryFn: () =>
@@ -481,21 +481,29 @@ export function Recipients({
     return <Retry what="installs" onRetry={() => void recipients.refetch()} />;
   }
   const data = recipients.data;
+  const unmatched = data.confirmed - data.matchedLaunches;
 
   return (
     <div className="space-y-3 overflow-x-auto">
       <p className="break-all font-mono text-xs">{updateId}</p>
       <p className="text-sm">
-        {formatCount(data.served)} sent · {formatCount(data.confirmed)} launches reported · All
-        channels, retained history
+        {formatCount(data.served)} sent · {formatCount(data.matchedLaunches)} matched{' '}
+        {data.matchedLaunches === 1 ? 'launch' : 'launches'} · All channels, retained history
       </p>
+      {unmatched > 0 && (
+        <p className="text-xs text-neutral-500">
+          The launch rate excludes {formatCount(unmatched)} launch{' '}
+          {unmatched === 1 ? 'report' : 'reports'} without a matching earlier send in retained
+          history.
+        </p>
+      )}
       <Segmented
         label="Recipients"
         value={kind}
         options={
           [
             { value: 'any', label: 'All' },
-            { value: 'confirmed', label: 'Launched' },
+            { value: 'matched', label: 'Matched launches' },
             { value: 'unconfirmed', label: 'No launch report' },
           ] as const
         }
@@ -505,7 +513,9 @@ export function Recipients({
         }}
       />
       {data.items.length === 0 ? (
-        <p className="text-sm text-neutral-500">No matching records.</p>
+        <p className="text-sm text-neutral-500">
+          {data.total ? 'No more records on this page.' : 'No matching records.'}
+        </p>
       ) : (
         <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
           <thead className="text-left text-xs text-neutral-600 dark:text-neutral-400">
@@ -542,7 +552,12 @@ export function Recipients({
                 </td>
                 <td className="py-2 text-xs text-neutral-600 dark:text-neutral-400">
                   {row.confirmedAt ? (
-                    <time title={formatDate(row.confirmedAt)}>{timeAgo(row.confirmedAt)}</time>
+                    <>
+                      <time title={formatDate(row.confirmedAt)}>{timeAgo(row.confirmedAt)}</time>
+                      {row.servedAt && row.confirmedAt < row.servedAt && (
+                        <div>Before this send</div>
+                      )}
+                    </>
                   ) : (
                     'Unconfirmed'
                   )}
@@ -707,7 +722,9 @@ function InstallLookup({
         {devices.isPending && <p className="text-sm text-neutral-500">Loading installs…</p>}
         {devices.isError && <Retry what="installs" onRetry={() => void devices.refetch()} />}
         {devices.data?.items.length === 0 && (
-          <p className="text-sm text-neutral-500">No installs match.</p>
+          <p className="text-sm text-neutral-500">
+            {devices.data.total ? 'No more installs on this page.' : 'No installs match.'}
+          </p>
         )}
 
         {(devices.data?.items.length ?? 0) > 0 && (
@@ -820,6 +837,14 @@ function Pager({
   total: number;
   onChange: (offset: number) => void;
 }) {
+  // A refresh can shrink the pending list while the operator is on a later page.
+  if (offset > 0 && offset >= total) {
+    return (
+      <button type="button" className="text-sm underline" onClick={() => onChange(0)}>
+        Back to first page
+      </button>
+    );
+  }
   if (total <= PAGE_SIZE) return null;
   return (
     <div className="flex items-center gap-3 text-sm">

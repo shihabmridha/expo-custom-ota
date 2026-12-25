@@ -122,7 +122,7 @@ function TargetName({ group }: { group: Group }) {
   return (
     <span className="min-w-0">
       <span className="block truncate font-medium">{group.channelName}</span>
-      <span className="block text-xs text-neutral-500">
+      <span className="block wrap-anywhere text-xs text-neutral-500">
         {PLATFORM_LABEL[group.platform]}, runtime{' '}
         <span className="font-mono">{group.runtimeVersion}</span>
       </span>
@@ -281,7 +281,7 @@ function TargetDetail({
               {(
                 [
                   ['Sent', formatCount(group.served)],
-                  ['Launched', formatCount(group.confirmed)],
+                  ['Matched launches', formatCount(group.matchedLaunches)],
                   ['Launch rate', launchRate === null ? '—' : formatPercent(launchRate)],
                 ] as const
               ).map(([label, value]) => (
@@ -315,7 +315,7 @@ function TargetDetail({
           <h2 id="rollout-heading" className="font-medium">
             Nothing is deployed to this target
           </h2>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+          <p className="mt-1 wrap-anywhere text-sm text-neutral-600 dark:text-neutral-400">
             These installs check in, but every check answers "no update available". Publish a
             release to {group.channelName} for runtime {group.runtimeVersion} to reach them.
           </p>
@@ -344,8 +344,9 @@ function TargetDetail({
         <div>
           <h3 className="mb-1 text-sm font-medium">Rollout over time</h3>
           <p className="mb-3 text-xs text-neutral-500">
-            First retained events across all channels, including user-only identities. Launch rate
-            counts sends with a matching launch report.
+            First retained events across all channels, including user-only identities. The chart
+            includes launch reports whose sends have expired. Only matched launches count toward the
+            launch rate.
           </p>
           {group.timeline.length === 0 ? (
             <p className="text-sm text-neutral-500">No retained delivery events for this update.</p>
