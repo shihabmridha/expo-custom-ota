@@ -237,7 +237,9 @@ updatesRoutes.all('/:updateKey', async (c) => {
         new Date(),
         c.var.trackingDiagnostics,
       );
-      await trackDevice(canSendDirective ? decision.reason : 'directive_unsupported');
+      // Preserve why there was no update even if the client needs a 404.
+      // Only a withheld rollback is tracked as directive_unsupported.
+      await trackDevice(decision.reason);
 
       if (!canSendDirective) {
         return toResponse(

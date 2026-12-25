@@ -19,10 +19,11 @@ Choose **Find an install**. Search by full install ID or exact application user 
 | No matching deployment | Verify the channel, platform and runtime in Simulator. Check the application default if the client omitted its channel. |
 | Rollback sent or already embedded | Compare the current and embedded IDs on the next check. |
 | Missing embedded ID | The server could not issue a rollback because the client omitted its embedded ID. |
-| Signing unavailable or directive unsupported | Check the signing configuration or the client's protocol version and multipart support. |
+| Signing unavailable | Check the application's signing configuration. |
+| Directive unsupported | The server selected a rollback, but the client needs protocol version 1 and multipart support to receive it. |
 | Result unknown | Older rows have no stored decision until the next tracked check. |
 
-A later check that offers nothing preserves the last manifest. User ID and hardware fields are also last known. A user-only fallback can combine multiple devices and is excluded from active adoption. Reinstalling can create another install ID. Checks with no usable identity cannot appear in the install list.
+When no update is available, the last check records the reason even if the client receives HTTP 404 because it cannot accept a directive. The last manifest stays available. User ID and hardware fields are also last known. A user-only fallback can combine multiple devices and is excluded from active adoption. Reinstalling can create another install ID. Checks with no usable identity cannot appear in the install list.
 
 ## Check a release
 
@@ -33,7 +34,7 @@ Open **Releases**, select a release, then choose **View recipients** for a platf
 - The last report can differ from the launch history. An install can launch several releases over its lifetime.
 - Events are deduplicated by application, identity, update ID and kind. While an earlier confirmation is retained, another launch of the same update does not create a second confirmation. Check **Last report** for the latest observed ID.
 - A promoted variant retains its ID. Its history covers all channels and includes user-only identities. Never sum those events across targets.
-- Pruning can remove a send before its confirmation. If the server sends the update again, a report marked **Before this send** cannot confirm the new send. **Matched launches** and **No launch report** split retained sends using the same rule as the launch rate. **All** and the chart also include historical reports without a matching send.
+- Pruning can remove a send before its confirmation. If the server sends the update again, the old report appears as **Before this send** until the install reports that update again. That first new report replaces the old confirmation. **Matched launches** and **No launch report** split retained sends using the same rule as the launch rate. **All** and the chart also include historical reports without a matching send.
 - Daily checks count requests across channels and runtimes, including repeats, in UTC.
 
 ## Deployment and data collection

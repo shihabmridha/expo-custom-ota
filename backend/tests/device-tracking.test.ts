@@ -135,6 +135,32 @@ describe('device install state', () => {
   });
 });
 
+describe('clients without directive support', () => {
+  for (const [name, headers] of [
+    ['protocol 0', { 'expo-protocol-version': '0' }],
+    ['JSON only', { accept: 'application/json' }],
+  ] as const) {
+    test(`${name} keeps the selection reason unless a rollback was withheld`, async () => {
+      const check = async (extra: Record<string, string>) => {
+        const response = await get(clientHeaders({ ...headers, ...extra }));
+        expect(response.status).toBe(404);
+        return (await installs())[0]?.lastCheckResult;
+      };
+      expect(await check({ 'expo-current-update-id': seeded.updateId })).toBe('already_current');
+      expect(await check({ 'expo-runtime-version': 'missing' })).toBe('no_deployment');
+
+      await db
+        .update(schema.deployments)
+        .set({ releaseVariantId: null, directive: 'rollBackToEmbedded' })
+        .where(sql`application_id = ${seeded.applicationId}`);
+      expect(await check({})).toBe('rollback_unavailable');
+      expect(await check({ 'expo-embedded-update-id': crypto.randomUUID() })).toBe(
+        'directive_unsupported',
+      );
+    });
+  }
+});
+
 describe('identity resolution', () => {
   test('falls back to the install-id extra param when eas-client-id is absent', async () => {
     await get(
@@ -260,7 +286,7 @@ describe('install proof', () => {
   });
 
   test('reporting an update we never served appends no confirmed event', async () => {
-    // This is what the `WHERE EXISTS` gate buys: the bundle embedded in the
+    // This is what the retained send check buys: the bundle embedded in the
     // binary carries an update id this server never issued, and it must not
     // register as adoption.
     const embedded = '00000000-0000-4000-8000-0000000000ff';

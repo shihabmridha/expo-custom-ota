@@ -3,7 +3,7 @@ import type { DeviceAdoption, DeviceList, DeviceRecipients } from '@ota/contract
 import { deviceMetricsSchema, deviceSnapshotSchema } from '@ota/contracts';
 import type { OtaDatabase } from '@ota/db';
 import { deviceInstalls, deviceUpdateEvents } from '@ota/db';
-import { eq } from 'drizzle-orm';
+import { eq, lt } from 'drizzle-orm';
 import { createAdmin } from '../src/services/auth.ts';
 import {
   clientHeaders,
@@ -549,6 +549,48 @@ test('a launch before a retained send does not confirm that send', async () => {
   const matched = await adminJson<DeviceRecipients>(`${path}?kind=matched`, cookie);
   expect(matched).toMatchObject({ total: 0, items: [] });
   expect((await adminJson<DeviceRecipients>(`${path}?kind=confirmed`, cookie)).total).toBe(1);
+});
+
+test('a new launch confirms a re-send even if the original confirmation survived pruning', async () => {
+  const cookie = await login();
+  const report = deviceHeaders(DEVICE_A, { 'expo-current-update-id': seeded.updateId });
+  await device(deviceHeaders(DEVICE_A));
+  await device(report);
+  const root = `/api/admin/applications/${seeded.applicationId}`;
+  const recipients = (kind: string) =>
+    adminJson<DeviceRecipients>(`${root}/updates/${seeded.updateId}/devices?kind=${kind}`, cookie);
+
+  // Age the first pair so pruning drops only the send, even on a fast test run.
+  const cutoff = new Date(Date.now() - 60_000);
+  await db
+    .update(deviceUpdateEvents)
+    .set({ createdAt: new Date(cutoff.getTime() - 1) })
+    .where(eq(deviceUpdateEvents.kind, 'served'));
+  await db
+    .update(deviceUpdateEvents)
+    .set({ createdAt: cutoff })
+    .where(eq(deviceUpdateEvents.kind, 'confirmed'));
+  await db.delete(deviceUpdateEvents).where(lt(deviceUpdateEvents.createdAt, cutoff));
+
+  await device(deviceHeaders(DEVICE_A));
+  const pending = await recipients('unconfirmed');
+  expect(pending).toMatchObject({ total: 1, matchedLaunches: 0 });
+  expect(pending.items[0]?.confirmedAt).toBe(cutoff.toISOString());
+
+  await device(report);
+  const matched = await recipients('matched');
+  expect(matched).toMatchObject({ total: 1, served: 1, confirmed: 1, matchedLaunches: 1 });
+  expect((await recipients('unconfirmed')).total).toBe(0);
+  const history = await adminJson<DeviceAdoption>(`${root}/device-adoption`, cookie);
+  expect(history.byUpdate[0]?.matchedLaunches).toBe(1);
+
+  // A second prune and another fetch must preserve the first valid confirmation.
+  await db
+    .delete(deviceUpdateEvents)
+    .where(lt(deviceUpdateEvents.createdAt, new Date(cutoff.getTime() + 1)));
+  await device(deviceHeaders(DEVICE_A));
+  await device(report);
+  expect((await recipients('matched')).items[0]?.confirmedAt).toBe(matched.items[0]!.confirmedAt);
 });
 
 test('Inspect can filter by reported values longer than deployment creation limits', async () => {

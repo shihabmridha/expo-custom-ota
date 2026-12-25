@@ -108,13 +108,9 @@ export const deviceInstalls = sqliteTable(
 );
 
 /**
- * Append-only transition log. One row per (install, update, kind) — never one
- * per request.
- *
- * The unique index is the mechanism, not a safety net: every append is
- * `ON CONFLICT DO NOTHING` against it, so an install polling on every launch for
- * a year adds nothing after its first row. Growth is bounded by
- * installs × updates-they-touch × 2, independent of poll frequency.
+ * The unique index bounds the log to one send and one confirmation per
+ * application, install and update. If pruning removes a send, the first
+ * report after a new send replaces any confirmation from the previous send.
  *
  * Deliberately NOT foreign-keyed to `device_installs` or `release_variants`:
  * retention prunes the two tables on different criteria (last-seen vs. event

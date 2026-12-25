@@ -19,9 +19,9 @@ import type { TrackingDiagnostics } from '../lib/tracking-diagnostics.ts';
  * frequency, and never breaking delivery. It does that with two mechanisms
  * instead of a read:
  *
- *   1. Every event append is `ON CONFLICT DO NOTHING` against a unique index,
- *      so "no duplicate events" is a property of the database, exactly as
- *      `deployments_target_unique` makes concurrent publishes deterministic.
+ *   1. A unique index bounds each install and update to one send and one
+ *      confirmation. Only a confirmation older than its retained send can
+ *      be replaced, on the first report after that send.
  *   2. `RETURNING` on the state upsert hands back the post-write row. That is
  *      the write's own output, not a second statement, so the confirmation gate
  *      costs nothing and cannot race with itself.
@@ -32,10 +32,8 @@ import type { TrackingDiagnostics } from '../lib/tracking-diagnostics.ts';
  *   "first time this install saw update X", not a re-serve log; `lastServedAt`
  *   and `requestCount` on the state row carry recency. This is the price of
  *   bounded growth and is the right trade.
- * - An install that took an update before this feature shipped, or whose
- *   `served` row has since been pruned, never emits `confirmed`. "What is it
- *   running" is still answered by `device_installs.current_update_id` — the two
- *   tables have separate jobs.
+ * - Without a retained send, a report updates `device_installs.current_update_id`
+ *   but cannot establish a new confirmation.
  * - There is no `rolled_back` kind. The kill switch is already audited in
  *   `deployment_events`, and a third kind for an update id we never issued
  *   would muddy the served/confirmed funnel.
@@ -226,33 +224,34 @@ export async function recordDeviceUpdate(
     const current = install.currentUpdateId;
     if (!current || current === install.confirmedUpdateId) return;
 
-    // A confirmation only counts as install proof if WE served that update to
-    // THIS install. Without the `WHERE EXISTS`, an install reporting the bundle
-    // embedded in its binary — an id this server never issued — would register
-    // as adoption. The clause is load-bearing for correctness, not a filter for
-    // tidiness: do not "simplify" it away. The
-    // "reporting an update we never served appends no confirmed event" test in
-    // `backend/tests/device-tracking.test.ts` is what makes its removal loud.
+    // Only a retained send to this identity can prove a launch. A missing
+    // send yields NULL, so the comparison also excludes embedded bundles.
+    const servedAt = sql`(
+      SELECT s.created_at FROM device_update_events s
+       WHERE s.application_id = ${input.applicationId}
+         AND s.client_id      = ${identity.clientId}
+         AND s.update_id      = ${current}
+         AND s.kind           = 'served'
+    )`;
+    // Pruning can leave the old confirmation behind when a new send is
+    // recorded. Replace it only after a fresh report, keeping the first
+    // matching timestamp on repeated checks. Both lookups share one statement.
     await db.run(sql`
       INSERT INTO device_update_events
         (id, application_id, client_id, update_id, kind, platform, created_at)
       SELECT ${crypto.randomUUID()}, ${input.applicationId}, ${identity.clientId},
              ${current}, 'confirmed', ${request.platform}, ${now.getTime()}
-      WHERE EXISTS (
-        SELECT 1 FROM device_update_events s
-         WHERE s.application_id = ${input.applicationId}
-           AND s.client_id      = ${identity.clientId}
-           AND s.update_id      = ${current}
-           AND s.kind           = 'served')
-      ON CONFLICT DO NOTHING
+      WHERE ${servedAt} <= ${now.getTime()}
+      ON CONFLICT (application_id, client_id, update_id, kind)
+      DO UPDATE SET created_at = excluded.created_at, platform = excluded.platform
+      WHERE device_update_events.created_at < ${servedAt}
     `);
 
     // Advance the gate. Compare-and-swap on `current_update_id` so an install
     // that moved again between statement 1 and here is not clobbered — its next
-    // poll finds the gate still open and retries, hitting DO NOTHING on the
-    // event that was already written.
+    // poll finds the gate still open and retries the idempotent upsert.
     //
-    // Advanced unconditionally, including when the EXISTS above matched
+    // Advanced unconditionally, including when the send lookup matched
     // nothing: this column means "already processed", not "confirmed as ours".
     // Without that, an install running an embedded bundle would retry three
     // writes on every poll, forever.
