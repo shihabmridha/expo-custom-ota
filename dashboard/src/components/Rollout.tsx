@@ -84,7 +84,7 @@ export function runningSegments(group: Group): Segment[] {
   segments.push(
     {
       key: 'older',
-      label: target ? 'Older updates' : 'Downloaded updates',
+      label: target ? 'Other updates' : 'Other reported IDs',
       value: olderTotal,
       color: 'var(--viz-older)',
       detail:
@@ -122,7 +122,7 @@ function TargetName({ group }: { group: Group }) {
   return (
     <span className="min-w-0">
       <span className="block truncate font-medium">{group.channelName}</span>
-      <span className="block text-xs text-neutral-500">
+      <span className="block wrap-anywhere text-xs text-neutral-500">
         {PLATFORM_LABEL[group.platform]}, runtime{' '}
         <span className="font-mono">{group.runtimeVersion}</span>
       </span>
@@ -168,7 +168,11 @@ export function RolloutPanel({ data }: { data: DeviceMetrics }) {
       aria-labelledby="rollout-heading"
       className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
     >
-      <div className="grid grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
+      <div
+        className={
+          groups.length > 1 ? 'grid grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)]' : undefined
+        }
+      >
         {groups.length > 1 && (
           <nav
             aria-label="Deployment targets"
@@ -240,7 +244,7 @@ function TargetDetail({
   showName: boolean;
 }) {
   const points = cumulativeRollout(group, calculatedAt);
-  const launchRate = group.served > 0 ? group.confirmed / group.served : null;
+  const launchRate = group.served > 0 ? group.matchedLaunches / group.served : null;
   const lowLaunchRate =
     launchRate !== null && group.served >= LAUNCH_RATE_MIN_SAMPLE && launchRate < LAUNCH_RATE_WARN;
 
@@ -271,20 +275,23 @@ function TargetDetail({
               {group.deployedAt && ` Deployed ${timeAgo(group.deployedAt, calculatedAt)}.`}
             </p>
           </div>
-          <dl className="flex gap-x-8 text-sm">
-            {(
-              [
-                ['Sent', formatCount(group.served)],
-                ['Launched', formatCount(group.confirmed)],
-                ['Launch rate', launchRate === null ? '—' : formatPercent(launchRate)],
-              ] as const
-            ).map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-neutral-600 dark:text-neutral-400">{label}</dt>
-                <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
+          <div>
+            <p className="mb-2 text-xs text-neutral-500">All channels · Retained history</p>
+            <dl className="flex flex-wrap gap-x-5 text-sm">
+              {(
+                [
+                  ['Sent', formatCount(group.served)],
+                  ['Matched launches', formatCount(group.matchedLaunches)],
+                  ['Launch rate', launchRate === null ? '—' : formatPercent(launchRate)],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-neutral-600 dark:text-neutral-400">{label}</dt>
+                  <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         </div>
       )}
 
@@ -308,7 +315,7 @@ function TargetDetail({
           <h2 id="rollout-heading" className="font-medium">
             Nothing is deployed to this target
           </h2>
-          <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+          <p className="mt-1 wrap-anywhere text-sm text-neutral-600 dark:text-neutral-400">
             These installs check in, but every check answers "no update available". Publish a
             release to {group.channelName} for runtime {group.runtimeVersion} to reach them.
           </p>
@@ -325,9 +332,9 @@ function TargetDetail({
           </span>
           <p>
             <span className="font-medium">Fewer launches than sends.</span>{' '}
-            {formatCount(group.served - group.confirmed)} installs received this update but have not
-            reported running it. Expo applies updates on the next cold start, so some lag is normal;
-            a gap that keeps growing points at failed downloads, a signing mismatch, or a crash on
+            {formatCount(group.served - group.matchedLaunches)} retained sends have no matching
+            launch report. Some lag is normal because Expo can apply updates on the next cold start.
+            A gap that keeps growing points at failed downloads, a signing mismatch, or a crash on
             launch. Check the Simulator tab for this target.
           </p>
         </div>
@@ -337,30 +344,21 @@ function TargetDetail({
         <div>
           <h3 className="mb-1 text-sm font-medium">Rollout over time</h3>
           <p className="mb-3 text-xs text-neutral-500">
-            Cumulative installs, counting each install once. Counts cover every channel this update
-            is deployed to.
+            First retained events across all channels, including user-only identities. The chart
+            includes launch reports whose sends have expired. Only matched launches count toward the
+            launch rate.
           </p>
-          {points.length === 0 ? (
-            <p className="text-sm text-neutral-500">No install has been sent this update yet.</p>
+          {group.timeline.length === 0 ? (
+            <p className="text-sm text-neutral-500">No retained delivery events for this update.</p>
           ) : (
-            <RolloutChart
-              points={points}
-              reference={
-                group.activeEligible > 0
-                  ? {
-                      value: group.activeEligible,
-                      label: `${formatCount(group.activeEligible)} active installs`,
-                    }
-                  : null
-              }
-            />
+            <RolloutChart points={points} />
           )}
         </div>
       )}
 
       <div>
         <h3 className="mb-3 text-sm font-medium">
-          What active installs run now
+          Last reported by active installs
           <span className="ml-2 font-normal text-neutral-500">
             {formatCount(group.activeEligible)} seen in {windowLabel(activeWithinDays)}
           </span>

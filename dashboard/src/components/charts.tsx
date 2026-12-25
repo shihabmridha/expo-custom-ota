@@ -12,7 +12,11 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from '
 const number = new Intl.NumberFormat();
 export const formatCount = (n: number) => number.format(n);
 export const formatPercent = (fraction: number) =>
-  `${Number((fraction * 100).toFixed(fraction < 0.1 ? 1 : 0))}%`;
+  fraction > 0 && fraction < 0.001
+    ? '<0.1%'
+    : fraction >= 0.995 && fraction < 1
+      ? '>99%'
+      : `${Number((fraction * 100).toFixed(fraction < 0.1 ? 1 : 0))}%`;
 
 /** "Oct 7" for a `YYYY-MM-DD` UTC day. */
 export function formatDay(day: string): string {
@@ -101,18 +105,12 @@ export interface RolloutPoint {
 
 const MARGIN = { top: 16, right: 16, bottom: 26, left: 44 };
 
-/**
- * Cumulative "sent" and "launched" installs per day, against the cohort's active
- * install count. The gap between the two lines is the delivery problem worth
- * investigating; the gap to the reference line is who has not checked in yet.
- */
+/** First retained events by UTC day, across all channels for this update. */
 export function RolloutChart({
   points,
-  reference,
   height = 220,
 }: {
   points: RolloutPoint[];
-  reference: { value: number; label: string } | null;
   height?: number;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -120,7 +118,7 @@ export function RolloutChart({
 
   const plotWidth = Math.max(0, width - MARGIN.left - MARGIN.right);
   const plotHeight = height - MARGIN.top - MARGIN.bottom;
-  const peak = Math.max(reference?.value ?? 0, ...points.map((p) => Math.max(p.sent, p.launched)));
+  const peak = Math.max(0, ...points.map((p) => Math.max(p.sent, p.launched)));
   const ticks = niceTicks(peak);
   const yMax = ticks[ticks.length - 1] ?? 1;
 
@@ -193,27 +191,6 @@ export function RolloutChart({
                 </text>
               </g>
             ))}
-
-            {reference && reference.value > 0 && (
-              <g>
-                <line
-                  x1={MARGIN.left}
-                  x2={width - MARGIN.right}
-                  y1={y(reference.value)}
-                  y2={y(reference.value)}
-                  stroke="currentColor"
-                  className="text-neutral-400 dark:text-neutral-500"
-                />
-                <text
-                  x={width - MARGIN.right}
-                  y={y(reference.value) - 6}
-                  textAnchor="end"
-                  className="fill-neutral-600 text-[11px] dark:fill-neutral-400"
-                >
-                  {reference.label}
-                </text>
-              </g>
-            )}
 
             {area && <path d={area} fill="var(--viz-wash)" />}
             {points.length > 1 && (
@@ -309,25 +286,27 @@ export function RolloutChart({
           </Tooltip>
         )}
       </div>
-      <table className="sr-only">
-        <caption>Cumulative installs per day</caption>
-        <thead>
-          <tr>
-            <th>Day</th>
-            <th>Sent</th>
-            <th>Launched</th>
-          </tr>
-        </thead>
-        <tbody>
-          {points.map((p) => (
-            <tr key={p.day}>
-              <td>{p.day}</td>
-              <td>{p.sent}</td>
-              <td>{p.launched}</td>
+      <div className="sr-only">
+        <table>
+          <caption>Cumulative installs per day</caption>
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>Sent</th>
+              <th>Launched</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {points.map((p) => (
+              <tr key={p.day}>
+                <td>{p.day}</td>
+                <td>{p.sent}</td>
+                <td>{p.launched}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }
@@ -567,27 +546,29 @@ export function DailyColumns({
           </Tooltip>
         )}
       </div>
-      <table className="sr-only">
-        <caption>Update checks per day</caption>
-        <thead>
-          <tr>
-            <th>Day</th>
-            {series.map((s) => (
-              <th key={s.key}>{s.label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((d) => (
-            <tr key={d.day}>
-              <td>{d.day}</td>
+      <div className="sr-only">
+        <table>
+          <caption>Update checks per day</caption>
+          <thead>
+            <tr>
+              <th>Day</th>
               {series.map((s) => (
-                <td key={s.key}>{d.values[s.key] ?? 0}</td>
+                <th key={s.key}>{s.label}</th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.day}>
+                <td>{d.day}</td>
+                {series.map((s) => (
+                  <td key={s.key}>{d.values[s.key] ?? 0}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </figure>
   );
 }

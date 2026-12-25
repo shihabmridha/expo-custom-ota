@@ -1,4 +1,9 @@
-import { DEVICE_CLIENT_ID_SOURCES, DEVICE_EVENT_KINDS, PLATFORMS } from '@ota/types';
+import {
+  DEVICE_CHECK_RESULTS,
+  DEVICE_CLIENT_ID_SOURCES,
+  DEVICE_EVENT_KINDS,
+  PLATFORMS,
+} from '@ota/types';
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { uuidPk } from './_shared.ts';
@@ -68,6 +73,7 @@ export const deviceInstalls = sqliteTable(
     /** Last update we actually handed this install a manifest for. */
     lastServedUpdateId: text('last_served_update_id'),
     lastServedAt: integer('last_served_at', { mode: 'timestamp_ms' }),
+    lastCheckResult: text('last_check_result', { enum: DEVICE_CHECK_RESULTS }),
 
     /**
      * The `current_update_id` whose confirmation transition has already been
@@ -102,13 +108,9 @@ export const deviceInstalls = sqliteTable(
 );
 
 /**
- * Append-only transition log. One row per (install, update, kind) — never one
- * per request.
- *
- * The unique index is the mechanism, not a safety net: every append is
- * `ON CONFLICT DO NOTHING` against it, so an install polling on every launch for
- * a year adds nothing after its first row. Growth is bounded by
- * installs × updates-they-touch × 2, independent of poll frequency.
+ * The unique index bounds the log to one send and one confirmation per
+ * application, install and update. If pruning removes a send, the first
+ * report after a new send replaces any confirmation from the previous send.
  *
  * Deliberately NOT foreign-keyed to `device_installs` or `release_variants`:
  * retention prunes the two tables on different criteria (last-seen vs. event

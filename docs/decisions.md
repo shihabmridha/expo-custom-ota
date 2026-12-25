@@ -238,8 +238,8 @@ current bundle for. Under `--skip-export` the caller owns `dist/` and it is left
 
 ## D16 — Per-install tracking exists, and is observability rather than targeting
 
-`device_installs` (one upserted row per application × install) and `device_update_events` (an
-append-only `served` / `confirmed` log) record which installs receive each update. Identity is
+`device_installs` (one upserted row per application × install) and `device_update_events` (a
+bounded `served` / `confirmed` log) record which installs receive each update. Identity is
 the `eas-client-id` every `expo-updates` client already sends, with two documented fallbacks:
 an `install-id` in `expo-extra-params`, then an app-supplied `x-ota-user-id`. Controlled by
 `DEVICE_TRACKING_ENABLED` (default true) and pruned by `bun run prune:devices` against
@@ -256,11 +256,9 @@ hard rule.
 
 **Why two tables rather than the obvious event log.** An Expo app checks for updates on *every
 launch*, so a row per request grows with launches × installs and needs a retention job on day
-one. Instead the state table is upserted (bounded by install count) and the event log is appended
-only on a transition, deduplicated by `uniqueIndex(application_id, client_id, update_id, kind)`.
-Growth is installs × updates-they-touch × 2, independent of poll frequency. The unique index is
-the mechanism, not a safety net: every append is `ON CONFLICT DO NOTHING` against it, which is
-what replaces a read.
+one. The server upserts the state row and deduplicates events using
+`uniqueIndex(application_id, client_id, update_id, kind)`. Growth is bounded by
+installs × updates-they-touch × 2, independent of poll frequency.
 
 **Why `served` and `confirmed` are separate.** The server only knows it handed out a manifest.
 Proof that an update actually launched arrives on the *next* request, as `expo-current-update-id`.
@@ -270,16 +268,16 @@ Recording only "served" overstates adoption by counting downloads that failed or
 **Reconciling with D3 (no read-modify-write, no transactions).** The state write is a single
 `INSERT … ON CONFLICT DO UPDATE … RETURNING`; `RETURNING` is the write's own output, not a second
 statement, so the confirmation gate (`current_update_id != confirmed_update_id`) costs nothing
-and cannot race with itself. The confirmed append is one `INSERT … SELECT … WHERE EXISTS (a
-matching served row) ON CONFLICT DO NOTHING`. Advancing the gate afterwards is a compare-and-swap
-on `current_update_id`. The sequence is self-healing rather than atomic: a crash or a device that
-moves between statements leaves the gate open, and the next poll retries and hits `DO NOTHING` on
-whatever was already written. No lost write produces a wrong answer, only a delayed one.
+and cannot race with itself. A missing current ID clears the gate so the next report can
+confirm a new send. A single conditional upsert records a confirmation only when the same
+application, identity and update have a retained send at or before the report. Advancing
+the gate afterwards uses a compare-and-swap on `current_update_id`.
 
-**The `WHERE EXISTS` is load-bearing for correctness.** Without it, an install reporting the
-bundle embedded in its binary — an update id this server never issued — registers as adoption.
-It is *not* a parser requirement: SQLite only rejects an upsert clause on an `INSERT … SELECT`
-when the SELECT has a `FROM`, and this one does not (verified against SQLite 3.51.0).
+**Retention and repeated sends.** Repeated checks preserve the first send and the first
+matching confirmation. Pruning can remove a send while leaving its confirmation. If a new
+send is recorded, the old confirmation remains visible until the first qualifying report
+replaces it in place. The conflict condition checks the retained send timestamp so retries
+cannot move an already matched confirmation.
 
 **Cost.** Every device poll goes from one write transaction (`usage_daily`) to two. Under WAL
 there is a single writer at a time with `busy_timeout = 5000`, so at high poll rates these
@@ -374,7 +372,7 @@ and the OS version changes underneath it. Extra params are runtime-settable, per
 client library, and already the transport for `install-id`, so a client integrating one
 integrates all of them the same way.
 
-**Why the install table, not the event log.** `device_update_events` is the bounded append-only
+**Why the install table, not the event log.** `device_update_events` is the bounded
 funnel and stays narrow. A debugging session joins events to installs by client id anyway, and
 brand does not change per event. Write semantics copy `user_id`: `coalesce(excluded, existing)`,
 so an omitted param keeps the last known value and a changed one overwrites it. No new indexes —

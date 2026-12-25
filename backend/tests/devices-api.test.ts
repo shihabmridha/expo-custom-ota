@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { DeviceAdoption, DeviceList, DeviceRecipients } from '@ota/contracts';
-import { deviceMetricsSchema } from '@ota/contracts';
+import { deviceMetricsSchema, deviceSnapshotSchema } from '@ota/contracts';
 import type { OtaDatabase } from '@ota/db';
 import { deviceInstalls, deviceUpdateEvents } from '@ota/db';
-import { eq } from 'drizzle-orm';
+import { eq, lt } from 'drizzle-orm';
 import { createAdmin } from '../src/services/auth.ts';
 import {
   clientHeaders,
@@ -444,4 +444,173 @@ test('recipient pages have stable ties and retain events after install pruning',
   const confirmed = await adminJson<DeviceRecipients>(`${path}?kind=confirmed&limit=1`, cookie);
   expect(confirmed).toMatchObject({ served: 3, confirmed: 1, total: 1 });
   expect(confirmed.items[0]?.clientId).toBe(DEVICE_A);
+  const matched = await adminJson<DeviceRecipients>(`${path}?kind=matched`, cookie);
+  expect(matched).toMatchObject({ matchedLaunches: 1, total: 1 });
+  expect(matched.items[0]?.clientId).toBe(DEVICE_A);
+});
+
+test('last decision is distinct from last served release and filterable by identity', async () => {
+  const cookie = await login();
+  await scenario();
+  const path = `/api/admin/applications/${seeded.applicationId}/devices`;
+  const current = await adminJson<DeviceList>(`${path}?lastCheckResult=already_current`, cookie);
+  expect(current.total).toBe(1);
+  expect(current.items[0]).toMatchObject({
+    clientId: DEVICE_A,
+    currentReleaseNumber: 1,
+    lastServedReleaseNumber: 1,
+    lastCheckResult: 'already_current',
+  });
+  await device(deviceHeaders(DEVICE_A, { 'expo-runtime-version': 'missing' }));
+  const missing = await adminJson<DeviceList>(`${path}?clientId=${DEVICE_A}`, cookie);
+  expect(missing.total).toBe(1);
+  expect(missing.items[0]).toMatchObject({
+    currentUpdateId: null,
+    currentUpdateSince: null,
+    lastServedReleaseNumber: 1,
+    lastCheckResult: 'no_deployment',
+  });
+  expect((await admin(`${path}?lastCheckResult=bad`, cookie)).status).toBe(422);
+});
+
+test('unconfirmed recipients exclude launches and preserve totals across pages', async () => {
+  const cookie = await login();
+  await scenario();
+  const path = `/api/admin/applications/${seeded.applicationId}/updates/${seeded.updateId}/devices?kind=unconfirmed`;
+  const page = await adminJson<DeviceRecipients>(path, cookie);
+  expect(page).toMatchObject({ total: 1, served: 2, confirmed: 1 });
+  expect(page.items[0]).toMatchObject({
+    clientId: DEVICE_B,
+    confirmedAt: null,
+    currentUpdateId: null,
+  });
+  expect((await adminJson<DeviceRecipients>(`${path}&offset=1`, cookie)).items).toEqual([]);
+});
+
+test('a retained confirmation cannot count toward a different identity’s launch rate', async () => {
+  const cookie = await login();
+  await scenario();
+  const root = `/api/admin/applications/${seeded.applicationId}`;
+  const history = async () =>
+    (await adminJson<DeviceAdoption>(`${root}/device-adoption`, cookie)).byUpdate[0];
+  expect(await history()).toMatchObject({ served: 2, matchedLaunches: 1 });
+  const send = (await db.select().from(deviceUpdateEvents)).find(
+    (e) => e.clientId === DEVICE_A && e.kind === 'served',
+  )!;
+  await db.delete(deviceUpdateEvents).where(eq(deviceUpdateEvents.id, send.id));
+  expect(await history()).toMatchObject({ served: 1, confirmed: 1, matchedLaunches: 0 });
+  const metrics = deviceMetricsSchema.parse(await adminJson(`${root}/device-metrics`, cookie));
+  expect(metrics.groups[0]).toMatchObject({
+    served: 1,
+    confirmed: 1,
+    matchedLaunches: 0,
+    releaseId: seeded.releaseId,
+  });
+});
+
+test('the overview includes uncovered installs and omits event history', async () => {
+  const cookie = await login();
+  await scenario();
+  await device(deviceHeaders(DEVICE_C, { 'expo-runtime-version': '2.0.0' }));
+  const path = `/api/admin/applications/${seeded.applicationId}/device-snapshot`;
+  const result = await adminJson<{ groups: unknown[] }>(path, cookie);
+  const snapshot = deviceSnapshotSchema.parse(result);
+  expect(snapshot.activeInstalls.last7d).toBe(3);
+  expect(snapshot.groups[0]).toMatchObject({
+    activeEligible: 2,
+    activeOnTarget: 1,
+    adoptionPercent: 50,
+  });
+  expect(snapshot.groups[1]).toMatchObject({ activeEligible: 1, deploymentState: 'none' });
+  expect(result.groups[0]).not.toHaveProperty('timeline');
+  expect((await app.fetch(new Request(`http://localhost${path}`))).status).toBe(401);
+});
+
+test('a launch before a retained send does not confirm that send', async () => {
+  const cookie = await login();
+  await scenario();
+  // A's original send aged out. Its launch remains when the same update is sent again.
+  await db
+    .update(deviceUpdateEvents)
+    .set({ createdAt: new Date('2026-01-01') })
+    .where(eq(deviceUpdateEvents.kind, 'confirmed'));
+  await db
+    .update(deviceUpdateEvents)
+    .set({ createdAt: new Date('2026-01-02') })
+    .where(eq(deviceUpdateEvents.kind, 'served'));
+  const root = `/api/admin/applications/${seeded.applicationId}`;
+  const path = `${root}/updates/${seeded.updateId}/devices`;
+  const adoption = await adminJson<DeviceAdoption>(`${root}/device-adoption`, cookie);
+  expect(adoption.byUpdate[0]).toMatchObject({ served: 2, confirmed: 1, matchedLaunches: 0 });
+  const pending = await adminJson<DeviceRecipients>(`${path}?kind=unconfirmed&limit=1`, cookie);
+  expect(pending).toMatchObject({ total: 2, served: 2, confirmed: 1, matchedLaunches: 0 });
+  expect(pending.items[0]?.clientId).toBe(DEVICE_A);
+  expect(pending.items[0]?.confirmedAt).toBe('2026-01-01T00:00:00.000Z');
+  const matched = await adminJson<DeviceRecipients>(`${path}?kind=matched`, cookie);
+  expect(matched).toMatchObject({ total: 0, items: [] });
+  expect((await adminJson<DeviceRecipients>(`${path}?kind=confirmed`, cookie)).total).toBe(1);
+});
+
+test('a new launch confirms a re-send even if the original confirmation survived pruning', async () => {
+  const cookie = await login();
+  const report = deviceHeaders(DEVICE_A, { 'expo-current-update-id': seeded.updateId });
+  await device(deviceHeaders(DEVICE_A));
+  await device(report);
+  const root = `/api/admin/applications/${seeded.applicationId}`;
+  const recipients = (kind: string) =>
+    adminJson<DeviceRecipients>(`${root}/updates/${seeded.updateId}/devices?kind=${kind}`, cookie);
+
+  // Age the first pair so pruning drops only the send, even on a fast test run.
+  const cutoff = new Date(Date.now() - 60_000);
+  await db
+    .update(deviceUpdateEvents)
+    .set({ createdAt: new Date(cutoff.getTime() - 1) })
+    .where(eq(deviceUpdateEvents.kind, 'served'));
+  await db
+    .update(deviceUpdateEvents)
+    .set({ createdAt: cutoff })
+    .where(eq(deviceUpdateEvents.kind, 'confirmed'));
+  await db.delete(deviceUpdateEvents).where(lt(deviceUpdateEvents.createdAt, cutoff));
+
+  await device(deviceHeaders(DEVICE_A));
+  const pending = await recipients('unconfirmed');
+  expect(pending).toMatchObject({ total: 1, matchedLaunches: 0 });
+  expect(pending.items[0]?.confirmedAt).toBe(cutoff.toISOString());
+
+  await device(report);
+  const matched = await recipients('matched');
+  expect(matched).toMatchObject({ total: 1, served: 1, confirmed: 1, matchedLaunches: 1 });
+  expect((await recipients('unconfirmed')).total).toBe(0);
+  const history = await adminJson<DeviceAdoption>(`${root}/device-adoption`, cookie);
+  expect(history.byUpdate[0]?.matchedLaunches).toBe(1);
+
+  // A second prune and another fetch must preserve the first valid confirmation.
+  await db
+    .delete(deviceUpdateEvents)
+    .where(lt(deviceUpdateEvents.createdAt, new Date(cutoff.getTime() + 1)));
+  await device(deviceHeaders(DEVICE_A));
+  await device(report);
+  expect((await recipients('matched')).items[0]?.confirmedAt).toBe(matched.items[0]!.confirmedAt);
+});
+
+test('Inspect can filter by reported values longer than deployment creation limits', async () => {
+  const cookie = await login();
+  const channel = 'c'.repeat(65);
+  const runtimeVersion = 'r'.repeat(129);
+  await device(
+    deviceHeaders(DEVICE_A, {
+      'expo-channel-name': channel,
+      'expo-runtime-version': runtimeVersion,
+    }),
+  );
+  await device(deviceHeaders(DEVICE_B));
+  const root = `/api/admin/applications/${seeded.applicationId}`;
+  const query = new URLSearchParams({ channel, runtimeVersion, platform: 'android' });
+  const metrics = await adminJson(`${root}/device-metrics?${query}`, cookie);
+  expect(metrics).toMatchObject({
+    groups: [{ channelName: channel, runtimeVersion, activeEligible: 1 }],
+  });
+  const list = await adminJson<DeviceList>(`${root}/devices?${query}`, cookie);
+  expect(list.total).toBe(1);
+  expect(list.items[0]?.clientId).toBe(DEVICE_A);
 });

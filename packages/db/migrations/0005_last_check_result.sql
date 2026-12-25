@@ -1,0 +1,1 @@
+ALTER TABLE `device_installs` ADD `last_check_result` text;

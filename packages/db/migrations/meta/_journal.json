@@ -36,6 +36,13 @@
       "when": 1789192061563,
       "tag": "0004_source_release_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797621191486,
+      "tag": "0005_last_check_result",
+      "breakpoints": true
     }
   ]
 }

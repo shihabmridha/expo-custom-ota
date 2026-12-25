@@ -14,6 +14,7 @@ import {
 } from '../components/ui.tsx';
 import { api, errorMessage } from '../lib/api.ts';
 import { qk } from '../lib/queryClient.ts';
+import { Recipients } from './Devices.tsx';
 
 /** Release preview, publish, promote and rollback. */
 export function ReleaseDetailPage() {
@@ -21,6 +22,7 @@ export function ReleaseDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const [selected, setSelected] = useState<string | null>(null);
   const [channel, setChannel] = useState('staging');
   const [promoteFrom, setPromoteFrom] = useState('staging');
   const [promoteTo, setPromoteTo] = useState('production');
@@ -90,7 +92,7 @@ export function ReleaseDetailPage() {
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+        <Card className="min-w-0 overflow-x-auto lg:col-span-2">
           <h2 className="mb-3 font-medium">Contents</h2>
 
           <table className="w-full text-sm">
@@ -125,6 +127,27 @@ export function ReleaseDetailPage() {
             </tbody>
           </table>
 
+          <h3 className="mt-6 font-medium">Delivery by update</h3>
+          <p className="my-2 text-xs text-neutral-500">
+            A sent manifest may still be awaiting download or launch. Confirmation requires another
+            check.
+          </p>
+          {data.variants.map((v) => (
+            <div key={v.id} className="border-t border-neutral-200 py-3 dark:border-neutral-800">
+              <Button
+                aria-expanded={selected === v.updateId}
+                onClick={() => setSelected(selected === v.updateId ? null : v.updateId)}
+              >
+                {v.platform} · {v.runtimeVersion} · {v.updateId.slice(0, 8)} ·{' '}
+                {selected === v.updateId ? 'Hide recipients' : 'View recipients'}
+              </Button>
+              {selected === v.updateId && (
+                <div className="mt-3">
+                  <Recipients applicationId={id!} updateId={v.updateId} />
+                </div>
+              )}
+            </div>
+          ))}
           <dl className="mt-4 space-y-1 border-t border-neutral-200 pt-3 text-sm dark:border-neutral-800">
             <div className="flex justify-between">
               <dt className="text-neutral-500">Total size</dt>

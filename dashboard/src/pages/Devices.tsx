@@ -1,7 +1,8 @@
 import type { DeviceAdoption, DeviceInstall, DeviceMetrics } from '@ota/contracts';
-import { useQuery } from '@tanstack/react-query';
+import { DEVICE_CHECK_RESULTS, type DeviceCheckResult } from '@ota/types';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, type ReactNode, useState } from 'react';
-import { useParams } from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
 import {
   DailyColumns,
   formatCount,
@@ -12,6 +13,7 @@ import {
 import { RolloutPanel } from '../components/Rollout.tsx';
 import {
   Badge,
+  Button,
   Card,
   EmptyState,
   Field,
@@ -69,18 +71,20 @@ function Retry({ what, onRetry }: { what: string; onRetry: () => void }) {
 }
 
 function Section({
+  id,
   title,
   description,
   children,
   aside,
 }: {
+  id: string;
   title: string;
   description?: ReactNode;
   children: ReactNode;
   aside?: ReactNode;
 }) {
   return (
-    <section className="space-y-3">
+    <section id={id} className="scroll-mt-4 space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 className="font-medium">{title}</h2>
@@ -100,10 +104,19 @@ function Section({
 export function DevicesPage() {
   const { id } = useParams<{ id: string }>();
 
-  const [channel, setChannel] = useState('');
-  const [platform, setPlatform] = useState<'' | Platform>('');
-  const [runtimeVersion, setRuntimeVersion] = useState('');
-  const [activeWithinDays, setActiveWithinDays] = useState<ActiveWindow>(7);
+  const [params, setParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const channel = params.get('channel') ?? '';
+  const platform = PLATFORM_OPTIONS.find((o) => o.value === params.get('platform'))?.value ?? '';
+  const runtimeVersion = params.get('runtimeVersion') ?? '';
+  const activeWithinDays =
+    WINDOW_OPTIONS.find((o) => String(o.value) === params.get('days'))?.value ?? 7;
+  function change(key: string, value: string | number) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, String(value));
+    else next.delete(key);
+    setParams(next);
+  }
 
   const cohort = {
     activeWithinDays,
@@ -115,8 +128,6 @@ export function DevicesPage() {
   const metrics = useQuery({
     queryKey: qk.deviceMetrics(id!, cohort),
     queryFn: () => api.devices.metrics({ params: { id: id! }, query: cohort }),
-    // Keep the previous answer on screen while a filter change loads.
-    placeholderData: (previous) => previous,
   });
   const channels = useQuery({
     queryKey: qk.channels(id!),
@@ -151,13 +162,23 @@ export function DevicesPage() {
     <div className="space-y-8">
       <PageHeader
         title="Devices"
-        description="How your deployed updates are reaching installed apps."
+        description="Compare the deployed update with each install’s last report."
+        actions={
+          <Button
+            onClick={() => void queryClient.invalidateQueries({ queryKey: qk.application(id!) })}
+          >
+            Refresh
+          </Button>
+        }
       />
 
       <div className="-mt-4 flex flex-wrap items-end gap-x-5 gap-y-3">
         <Field label="Channel">
-          <Select value={channel} onChange={(e) => setChannel(e.target.value)}>
+          <Select value={channel} onChange={(e) => change('channel', e.target.value)}>
             <option value="">All channels</option>
+            {channel && !channels.data?.some((c) => c.name === channel) && (
+              <option value={channel}>{channel}</option>
+            )}
             {channels.data?.map((c) => (
               <option key={c.id} value={c.name}>
                 {c.name}
@@ -169,10 +190,10 @@ export function DevicesPage() {
           label="Platform"
           value={platform}
           options={PLATFORM_OPTIONS}
-          onChange={setPlatform}
+          onChange={(v) => change('platform', v)}
         />
         <Field label="Runtime">
-          <Select value={runtimeVersion} onChange={(e) => setRuntimeVersion(e.target.value)}>
+          <Select value={runtimeVersion} onChange={(e) => change('runtimeVersion', e.target.value)}>
             <option value="">All runtimes</option>
             {runtimes.map((r) => (
               <option key={r} value={r}>
@@ -185,26 +206,22 @@ export function DevicesPage() {
           label="Active within"
           value={activeWithinDays}
           options={WINDOW_OPTIONS}
-          onChange={setActiveWithinDays}
+          onChange={(v) => change('days', v)}
         />
       </div>
 
+      <nav
+        className="-mt-3 flex flex-wrap gap-5 text-sm underline underline-offset-4"
+        aria-label="Device reports"
+      >
+        <a href="#installs">Find an install ↓</a>
+        <a href="#history">Update history ↓</a>
+      </nav>
       {metrics.isPending && <p className="text-sm text-neutral-500">Loading rollouts…</p>}
       {metrics.isError && <Retry what="device metrics" onRetry={() => void metrics.refetch()} />}
-      {metrics.data && (
-        <div className={metrics.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}>
-          <RolloutPanel data={metrics.data} />
-        </div>
-      )}
+      {metrics.data && <RolloutPanel data={metrics.data} />}
 
-      {metrics.data && (
-        <Activity
-          applicationId={id!}
-          data={metrics.data}
-          platform={platform}
-          channelFiltered={Boolean(channel)}
-        />
-      )}
+      {metrics.data && <Activity applicationId={id!} data={metrics.data} platform={platform} />}
 
       <UpdateHistory applicationId={id!} platform={platform} runtimeVersion={runtimeVersion} />
 
@@ -218,8 +235,8 @@ export function DevicesPage() {
 // --- Activity ----------------------------------------------------------------
 
 const CHECK_SERIES = [
-  { key: 'update_served', label: 'Sent an update', color: 'var(--viz-latest)' },
-  { key: 'no_update_available', label: 'Already up to date', color: 'var(--viz-baseline)' },
+  { key: 'update_served', label: 'Manifest served', color: 'var(--viz-latest)' },
+  { key: 'no_update_available', label: 'No update offered', color: 'var(--viz-baseline)' },
   { key: 'roll_back_to_embedded', label: 'Told to roll back', color: 'var(--viz-rollback)' },
 ];
 
@@ -227,12 +244,10 @@ function Activity({
   applicationId,
   data,
   platform,
-  channelFiltered,
 }: {
   applicationId: string;
   data: DeviceMetrics;
   platform: '' | Platform;
-  channelFiltered: boolean;
 }) {
   const usage = useQuery({
     queryKey: qk.metrics(applicationId),
@@ -290,7 +305,7 @@ function Activity({
             ]}
           />
           <p className="mt-3 text-xs text-neutral-500">
-            Silence is not an uninstall: an app only checks when it starts.
+            Check frequency depends on the app. Inactivity alone cannot establish an uninstall.
           </p>
         </div>
       </Card>
@@ -298,8 +313,8 @@ function Activity({
       <Card>
         <h2 className="font-medium">Update checks per day</h2>
         <p className="mt-0.5 mb-4 text-sm text-neutral-600 dark:text-neutral-400">
-          {formatCount(totalChecks)} checks in the last {CHECK_DAYS} days
-          {channelFiltered ? ', across all channels' : ''}. Every app launch is one check.
+          {formatCount(totalChecks)} checks in the last {CHECK_DAYS} days across all channels and
+          runtimes. A device may check multiple times.
         </p>
         {usage.isError ? (
           <Retry what="update checks" onRetry={() => void usage.refetch()} />
@@ -337,8 +352,9 @@ function UpdateHistory({
 
   return (
     <Section
+      id="history"
       title="Every update"
-      description="Each update installs have been sent or are running, newest release first. Select one to see which installs received it."
+      description="Retained history across all channels and activity windows, including user-only records. Select an update to inspect recipients."
     >
       <Card className="overflow-x-auto p-0">
         {adoption.isPending && <p className="p-4 text-sm text-neutral-500">Loading updates…</p>}
@@ -348,18 +364,18 @@ function UpdateHistory({
           </div>
         )}
         {adoption.data && rows.length === 0 && (
-          <p className="p-4 text-sm text-neutral-500">No installs have checked in yet.</p>
+          <p className="p-4 text-sm text-neutral-500">No updates match these filters.</p>
         )}
         {rows.length > 0 && (
-          <table className="w-full text-sm">
+          <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
             <thead className="text-left text-xs text-neutral-600 dark:text-neutral-400">
               <tr className="border-b border-neutral-200 dark:border-neutral-800">
                 <th className="px-4 py-2.5 font-medium">Update</th>
                 <th className="px-4 py-2.5 font-medium">Platform</th>
                 <th className="px-4 py-2.5 font-medium">Runtime</th>
-                <th className="px-4 py-2.5 text-right font-medium">Running now</th>
+                <th className="px-4 py-2.5 text-right font-medium">Last reported</th>
                 <th className="px-4 py-2.5 text-right font-medium">Sent</th>
-                <th className="px-4 py-2.5 text-right font-medium">Launched</th>
+                <th className="px-4 py-2.5 text-right font-medium">Matched launches</th>
                 <th className="w-40 px-4 py-2.5 font-medium">Launch rate</th>
               </tr>
             </thead>
@@ -397,7 +413,7 @@ function HistoryRow({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const rate = row.served > 0 ? row.confirmed / row.served : null;
+  const rate = row.served > 0 ? row.matchedLaunches / row.served : null;
   return (
     <tr className="border-t border-neutral-200 first:border-t-0 dark:border-neutral-800">
       <td className="px-4 py-2.5">
@@ -414,7 +430,7 @@ function HistoryRow({
             ›
           </span>
           {row.releaseNumber === null ? (
-            <span>Embedded build</span>
+            <span>Unmapped update</span>
           ) : (
             <span className="font-medium">Release #{row.releaseNumber}</span>
           )}
@@ -427,7 +443,7 @@ function HistoryRow({
       <td className="px-4 py-2.5 font-mono text-xs">{row.runtimeVersion ?? '—'}</td>
       <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.running)}</td>
       <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.served)}</td>
-      <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.confirmed)}</td>
+      <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(row.matchedLaunches)}</td>
       <td className="px-4 py-2.5">
         {rate === null ? (
           <span className="text-neutral-400">—</span>
@@ -442,16 +458,22 @@ function HistoryRow({
   );
 }
 
-function Recipients({ applicationId, updateId }: { applicationId: string; updateId: string }) {
+export function Recipients({
+  applicationId,
+  updateId,
+}: {
+  applicationId: string;
+  updateId: string;
+}) {
   const [offset, setOffset] = useState(0);
+  const [kind, setKind] = useState<'any' | 'matched' | 'unconfirmed'>('any');
   const recipients = useQuery({
-    queryKey: qk.deviceRecipients(applicationId, updateId, offset),
+    queryKey: [...qk.deviceRecipients(applicationId, updateId, offset), kind],
     queryFn: () =>
       api.devices.recipients({
         params: { id: applicationId, updateId },
-        query: { kind: 'any', limit: PAGE_SIZE, offset },
+        query: { kind, limit: PAGE_SIZE, offset },
       }),
-    placeholderData: (previous) => previous,
   });
 
   if (recipients.isPending) return <p className="text-sm text-neutral-500">Loading installs…</p>;
@@ -459,54 +481,106 @@ function Recipients({ applicationId, updateId }: { applicationId: string; update
     return <Retry what="installs" onRetry={() => void recipients.refetch()} />;
   }
   const data = recipients.data;
-  if (data.items.length === 0) {
-    return <p className="text-sm text-neutral-500">No install has been sent this update.</p>;
-  }
+  const unmatched = data.confirmed - data.matchedLaunches;
 
   return (
-    <div className="space-y-3">
-      <table className="w-full text-sm">
-        <thead className="text-left text-xs text-neutral-600 dark:text-neutral-400">
-          <tr>
-            <th className="pb-2 font-medium">Install</th>
-            <th className="pb-2 font-medium">User</th>
-            <th className="pb-2 font-medium">Device</th>
-            <th className="pb-2 font-medium">Sent</th>
-            <th className="pb-2 font-medium">Launched</th>
-            <th className="pb-2 font-medium">Now</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.items.map((row) => (
-            <tr key={row.clientId} className="border-t border-neutral-200 dark:border-neutral-800">
-              <td className="py-2 font-mono text-xs">{shortId(row.clientId)}</td>
-              <td className="py-2">{row.userId ?? '—'}</td>
-              <td className="py-2 text-xs">{deviceLabel(row)}</td>
-              <td className="py-2 text-xs text-neutral-600 dark:text-neutral-400">
-                {row.servedAt ? (
-                  <time title={formatDate(row.servedAt)}>{timeAgo(row.servedAt)}</time>
-                ) : (
-                  '—'
-                )}
-              </td>
-              <td className="py-2 text-xs text-neutral-600 dark:text-neutral-400">
-                {row.confirmedAt ? (
-                  <time title={formatDate(row.confirmedAt)}>{timeAgo(row.confirmedAt)}</time>
-                ) : (
-                  'Not yet'
-                )}
-              </td>
-              <td className="py-2 text-xs">
-                {row.lastSeenAt === null
-                  ? 'Record pruned'
-                  : row.stillRunning
-                    ? 'Still running it'
-                    : 'Moved on'}
-              </td>
+    <div className="space-y-3 overflow-x-auto">
+      <p className="break-all font-mono text-xs">{updateId}</p>
+      <p className="text-sm">
+        {formatCount(data.served)} sent · {formatCount(data.matchedLaunches)} matched{' '}
+        {data.matchedLaunches === 1 ? 'launch' : 'launches'} · All channels, retained history
+      </p>
+      {unmatched > 0 && (
+        <p className="text-xs text-neutral-500">
+          The launch rate excludes {formatCount(unmatched)} launch{' '}
+          {unmatched === 1 ? 'report' : 'reports'} without a matching earlier send in retained
+          history.
+        </p>
+      )}
+      <Segmented
+        label="Recipients"
+        value={kind}
+        options={
+          [
+            { value: 'any', label: 'All' },
+            { value: 'matched', label: 'Matched launches' },
+            { value: 'unconfirmed', label: 'No launch report' },
+          ] as const
+        }
+        onChange={(v) => {
+          setKind(v);
+          setOffset(0);
+        }}
+      />
+      {data.items.length === 0 ? (
+        <p className="text-sm text-neutral-500">
+          {data.total ? 'No more records on this page.' : 'No matching records.'}
+        </p>
+      ) : (
+        <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
+          <thead className="text-left text-xs text-neutral-600 dark:text-neutral-400">
+            <tr>
+              <th className="pb-2 font-medium">Install</th>
+              <th className="pb-2 font-medium">User</th>
+              <th className="pb-2 font-medium">Device</th>
+              <th className="pb-2 font-medium">Sent</th>
+              <th className="pb-2 font-medium">Launched</th>
+              <th className="pb-2 font-medium">Last report</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.items.map((row) => (
+              <tr
+                key={row.clientId}
+                className="border-t border-neutral-200 dark:border-neutral-800"
+              >
+                <td className="py-2 font-mono text-xs">
+                  <details>
+                    <summary className="cursor-pointer">{shortId(row.clientId)}</summary>
+                    <span className="block w-44 break-all">{row.clientId}</span>
+                  </details>
+                  {row.clientIdSource === 'user' && <Badge value="per user" />}
+                </td>
+                <td className="py-2">{row.userId ?? '—'}</td>
+                <td className="py-2 text-xs">{deviceLabel(row)}</td>
+                <td className="py-2 text-xs text-neutral-600 dark:text-neutral-400">
+                  {row.servedAt ? (
+                    <time title={formatDate(row.servedAt)}>{timeAgo(row.servedAt)}</time>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td className="py-2 text-xs text-neutral-600 dark:text-neutral-400">
+                  {row.confirmedAt ? (
+                    <>
+                      <time title={formatDate(row.confirmedAt)}>{timeAgo(row.confirmedAt)}</time>
+                      {row.servedAt && row.confirmedAt < row.servedAt && (
+                        <div>Before this send</div>
+                      )}
+                    </>
+                  ) : (
+                    'Unconfirmed'
+                  )}
+                </td>
+                <td className="py-2 text-xs">
+                  {row.lastSeenAt === null
+                    ? 'Record pruned'
+                    : row.stillRunning
+                      ? 'This update'
+                      : row.currentUpdateId
+                        ? 'Different update'
+                        : 'No update ID'}
+                  {row.lastSeenAt && (
+                    <div title={formatDate(row.lastSeenAt)} className="text-neutral-500">
+                      {timeAgo(row.lastSeenAt)}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <Pager offset={offset} total={data.total} onChange={setOffset} />
     </div>
   );
@@ -514,6 +588,17 @@ function Recipients({ applicationId, updateId }: { applicationId: string; update
 
 // --- Install lookup ----------------------------------------------------------
 
+const RESULTS: Record<DeviceCheckResult, string> = {
+  update_served: 'Manifest served',
+  roll_back_to_embedded: 'Rollback sent',
+  already_current: 'On target',
+  already_embedded: 'Already embedded',
+  no_channel: 'No channel',
+  no_deployment: 'No matching deployment',
+  rollback_unavailable: 'Missing embedded ID',
+  signing_unavailable: 'Signing unavailable',
+  directive_unsupported: 'Directive unsupported',
+};
 function runningLabel(row: DeviceInstall): string {
   if (row.currentReleaseNumber !== null) return `Release #${row.currentReleaseNumber}`;
   if (row.launchKind === 'embedded') return 'Embedded build';
@@ -533,6 +618,9 @@ function InstallLookup({
     runtimeVersion?: string;
   };
 }) {
+  const [allDates, setAllDates] = useState(false);
+  const [clientId, setClientId] = useState('');
+  const [result, setResult] = useState<DeviceCheckResult | ''>('');
   const [userId, setUserId] = useState('');
   const [deviceBrand, setDeviceBrand] = useState('');
   const [osVersion, setOsVersion] = useState('');
@@ -540,8 +628,11 @@ function InstallLookup({
 
   const filters = {
     ...cohort,
+    activeWithinDays: allDates ? undefined : cohort.activeWithinDays,
     limit: PAGE_SIZE,
     offset,
+    ...(clientId ? { clientId } : {}),
+    ...(result ? { lastCheckResult: result } : {}),
     ...(userId ? { userId } : {}),
     ...(osVersion ? { osVersion } : {}),
     ...(deviceBrand ? { deviceBrand } : {}),
@@ -549,11 +640,18 @@ function InstallLookup({
   const devices = useQuery({
     queryKey: qk.devices(applicationId, filters),
     queryFn: () => api.devices.list({ params: { id: applicationId }, query: filters }),
-    placeholderData: (previous) => previous,
   });
 
   // Any filter change returns to the first page.
-  const filterKey = JSON.stringify([cohort, userId, deviceBrand, osVersion]);
+  const filterKey = JSON.stringify([
+    cohort,
+    allDates,
+    clientId,
+    result,
+    userId,
+    deviceBrand,
+    osVersion,
+  ]);
   const [lastFilterKey, setLastFilterKey] = useState(filterKey);
   if (filterKey !== lastFilterKey) {
     setLastFilterKey(filterKey);
@@ -562,11 +660,33 @@ function InstallLookup({
 
   return (
     <Section
+      id="installs"
       title="Find an install"
-      description="Installs active in the selected window, most recent first. These filters match exactly."
+      description="Most recent checks first. Filters match exactly. Expand an ID for the full report. User and device details are last known."
     >
       <Card className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Install ID">
+            <Input
+              maxLength={160}
+              value={clientId}
+              placeholder="Full client ID"
+              onChange={(e) => setClientId(e.target.value)}
+            />
+          </Field>
+          <Field label="Last check result">
+            <Select
+              value={result}
+              onChange={(e) => setResult(e.target.value as DeviceCheckResult | '')}
+            >
+              <option value="">All results</option>
+              {DEVICE_CHECK_RESULTS.map((r) => (
+                <option key={r} value={r}>
+                  {RESULTS[r]}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label="User id">
             <Input value={userId} placeholder="Any" onChange={(e) => setUserId(e.target.value)} />
           </Field>
@@ -586,22 +706,38 @@ function InstallLookup({
           </Field>
         </div>
 
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={allDates}
+            onChange={(e) => setAllDates(e.target.checked)}
+          />{' '}
+          Include retained records outside the active window
+        </label>
+        {devices.data && (
+          <p className="text-sm text-neutral-500" role="status">
+            Matching records · {formatCount(devices.data.total)}
+          </p>
+        )}
         {devices.isPending && <p className="text-sm text-neutral-500">Loading installs…</p>}
         {devices.isError && <Retry what="installs" onRetry={() => void devices.refetch()} />}
         {devices.data?.items.length === 0 && (
-          <p className="text-sm text-neutral-500">No installs match.</p>
+          <p className="text-sm text-neutral-500">
+            {devices.data.total ? 'No more installs on this page.' : 'No installs match.'}
+          </p>
         )}
 
         {(devices.data?.items.length ?? 0) > 0 && (
           <div className="-mx-4 overflow-x-auto px-4">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm [&_td]:pr-3 [&_th]:pr-3">
               <thead className="text-left text-xs text-neutral-600 dark:text-neutral-400">
                 <tr>
                   <th className="pb-2 font-medium">Install</th>
                   <th className="pb-2 font-medium">User</th>
                   <th className="pb-2 font-medium">Device</th>
                   <th className="pb-2 font-medium">Channel</th>
-                  <th className="pb-2 font-medium">Running</th>
+                  <th className="pb-2 font-medium">Last reported</th>
+                  <th className="pb-2 font-medium">Last manifest</th>
                   <th className="pb-2 font-medium">Last check</th>
                 </tr>
               </thead>
@@ -612,7 +748,24 @@ function InstallLookup({
                     className="border-t border-neutral-200 dark:border-neutral-800"
                   >
                     <td className="py-2">
-                      <span className="font-mono text-xs">{shortId(row.clientId)}</span>
+                      <details>
+                        <summary className="cursor-pointer font-mono text-xs underline decoration-dotted">
+                          {shortId(row.clientId)}
+                        </summary>
+                        <div className="w-52 space-y-2 break-all py-2 pr-3 text-xs">
+                          <p>
+                            {row.clientId} ({row.clientIdSource})
+                          </p>
+                          <p>
+                            First seen {formatDate(row.firstSeenAt)} ·{' '}
+                            {formatCount(row.requestCount)} checks
+                          </p>
+                          <p>Reported ID {row.currentUpdateId ?? 'unknown'}</p>
+                          <p>Embedded ID {row.embeddedUpdateId ?? 'unknown'}</p>
+                          <p>Last served ID {row.lastServedUpdateId ?? 'none recorded'}</p>
+                          {row.sourceRevision && <p>Revision {row.sourceRevision}</p>}
+                        </div>
+                      </details>
                       {/* A `user` row is one person, not one install — their
                           devices collapse together, so the source has to show. */}
                       {row.clientIdSource === 'user' && (
@@ -632,6 +785,11 @@ function InstallLookup({
                     </td>
                     <td className="py-2 text-xs">
                       <span className="font-medium">{runningLabel(row)}</span>
+                      {row.currentUpdateId && row.currentUpdateSince && (
+                        <div title={formatDate(row.currentUpdateSince)}>
+                          Since {timeAgo(row.currentUpdateSince)}
+                        </div>
+                      )}
                       {row.sourceRevision && (
                         <span
                           className="block max-w-56 truncate font-mono text-neutral-500"
@@ -642,6 +800,19 @@ function InstallLookup({
                       )}
                     </td>
                     <td className="py-2 text-xs text-neutral-600 dark:text-neutral-400">
+                      {row.lastServedReleaseNumber !== null
+                        ? `Release #${row.lastServedReleaseNumber}`
+                        : row.lastServedUpdateId
+                          ? shortId(row.lastServedUpdateId)
+                          : '—'}
+                      {row.lastServedAt && (
+                        <div title={formatDate(row.lastServedAt)}>{timeAgo(row.lastServedAt)}</div>
+                      )}
+                    </td>
+                    <td className="py-2 text-xs">
+                      <div>
+                        {row.lastCheckResult ? RESULTS[row.lastCheckResult] : 'Result unknown'}
+                      </div>
                       <time title={formatDate(row.lastSeenAt)}>{timeAgo(row.lastSeenAt)}</time>
                     </td>
                   </tr>
@@ -666,6 +837,14 @@ function Pager({
   total: number;
   onChange: (offset: number) => void;
 }) {
+  // A refresh can shrink the pending list while the operator is on a later page.
+  if (offset > 0 && offset >= total) {
+    return (
+      <button type="button" className="text-sm underline" onClick={() => onChange(0)}>
+        Back to first page
+      </button>
+    );
+  }
   if (total <= PAGE_SIZE) return null;
   return (
     <div className="flex items-center gap-3 text-sm">
@@ -711,9 +890,10 @@ function Methodology({ data }: { data: DeviceMetrics }) {
         <div>
           <dt className="font-medium">Sent and launched</dt>
           <dd>
-            Sent means the server handed the install this update. Launched means the install later
-            reported running it. Each install counts once per update. The gap is installs that have
-            not launched it yet, not proof of a failed download.
+            Sent counts identities served a manifest. A launch requires a later check reporting that
+            update. Launch rate uses only sends with matching launch reports divided by retained
+            sends. History includes user-only records. Downloads and failures cannot be inferred
+            from missing reports.
           </dd>
         </div>
         <div>
@@ -721,7 +901,7 @@ function Methodology({ data }: { data: DeviceMetrics }) {
           <dd>
             Installs identified by the Expo client id or an app-supplied install id.
             {data.userFallbackRecords > 0 &&
-              ` ${formatCount(data.userFallbackRecords)} records keyed only by user id stand for people rather than installs and are left out of these numbers; they still appear in Find an install.`}
+              ` ${formatCount(data.userFallbackRecords)} records keyed only by user id stand for people rather than installs and are excluded from active counts and adoption. They appear in Find an install.`}
           </dd>
         </div>
         <div>

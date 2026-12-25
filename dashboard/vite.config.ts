@@ -14,7 +14,7 @@ export default defineConfig({
       '@ota/api-client': r('../packages/api-client/src/index.ts'),
       '@ota/api-sdk': r('../packages/api-sdk/src/index.ts'),
       '@ota/contracts': r('../packages/contracts/src/index.ts'),
-      '@ota/types': r('../packages/types/src/index.ts'),
+      '@ota/types': r('../packages/types/src'),
     },
   },
   optimizeDeps: {
